@@ -1,0 +1,267 @@
+"""Spotter: te same tematy co w iRacing, po polsku, i do tego to, co wie tylko ten program.
+Pilne rzeczy mówi od razu, resztę dopiero, gdy nikogo nie ma obok."""
+import random
+from collections import deque
+
+import irsdk
+
+import glos
+import info
+
+F = irsdk.Flags
+STAN = irsdk.SessionState
+ZOLTA = F.yellow | F.yellow_waving | F.caution | F.caution_waving
+INC = {1: "Utrata kontroli", 2: "Poza torem", 4: "Kontakt ze ścianą", 5: "Kontakt ze ścianą", 7: "Kontakt z autem", 8: "Kontakt z autem"}
+SILNIK = ((0x01, "Woda się przegrzewa."), (0x40, "Olej się przegrzewa."), (0x04, "Niskie ciśnienie oleju."))
+DOPING = ["Dobre tempo, dowieź to.", "Spokojnie, równo do mety.", "Skup się, jeszcze chwila."]
+
+
+def odm(n, a, b, c):
+    return a if n == 1 else b if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14) else c
+
+
+def czas(t):
+    """Czas okrążenia z dokładnością do dziesiątej."""
+    t = round(t, 1)
+    return f"{int(t // 60)}:{t % 60:04.1f}".replace(".", ",") if t >= 60 else f"{t:.1f}".replace(".", ",")
+
+
+def sek(x):
+    return f"{x:.1f}".replace(".", ",")
+
+
+class Spotter:
+    def __init__(self, s):
+        self.s = s
+        self.zeruj()
+
+    def zeruj(self):
+        self.byly, self.ost, self.kol, self.mow_t = {}, {}, deque(), -99
+        self.inc, self.inc_t, self.inc_co = None, None, None
+        self.meta = None  # None: jedziemy, "flaga": widać szachownicę, "koniec": powiedziane
+        self.lc_t = -99
+
+    def u(self, k):
+        return self.s.ust.get(k, info.DOM[k])
+
+    def zmiana(self, k, v):
+        """(poprzednia wartość, czy się zmieniła). Pierwszy odczyt to nie zmiana."""
+        a = self.byly.get(k, v)
+        self.byly[k] = v
+        return a, a != v
+
+    def raz(self, k, t, co):
+        if t - self.ost.get(k, -1e9) < co:
+            return False
+        self.ost[k] = t
+        return True
+
+    def pilne(self, t):
+        self.s.mow_fn(glos.Sp(t), True)
+
+    def powiedz(self, tekst, t, wazne=10):
+        """Do kolejki. Po tylu sekundach wiadomość jest już nieaktualna."""
+        self.kol.append((t + wazne, tekst))
+
+    def krok(self, t):
+        s = self.s
+        if s.ust.get("spotter") and s.g("IsOnTrack") and not s.g("IsReplayPlaying"):
+            glosno = (s.ust.get("auto") or "rozmowa" in s.ust) and not s.cicho  # milczący inżynier nie ucisza spottera
+            for k, f in (("sp_flagi", self.flagi), ("sp_wyp", self.wypadki), ("sp_inc", self.incydenty), ("sp_klasy", self.klasy),
+                         ("sp_start", self.start), ("sp_konc", self.koniec), ("sp_okr", self.okrazenia), ("sp_stan", self.auto), ("sp_ryw", self.rywale)):
+                if self.u(k):
+                    s.osobno(lambda f=f: f(t), nazwa="spotter " + f.__name__)
+            if not glosno:
+                self.kol.clear()
+            while self.kol and self.kol[0][0] < t:
+                self.kol.popleft()
+            if self.kol and s.obok.stan[0] == 1 and t - self.mow_t >= 2.5:
+                self.mow_t = t
+                s.mow_fn(glos.Sp(self.kol.popleft()[1]), False)
+        else:
+            self.kol.clear()
+
+    # --- tematy z iRacing -------------------------------------------------------
+    def flagi(self, t):
+        s = self.s
+        f, st, lc = s.g("SessionFlags", 0), s.g("SessionState", 0), s.g("LapCompleted", 0)
+        if self.zmiana("lc", lc)[1]:
+            self.lc_t = t
+        a, z = self.zmiana("stan", (s.g("SessionNum", 0), st))
+        if z and a[0] == s.g("SessionNum", 0) and s.wyscig() and a[1] < STAN.racing == st:
+            self.pilne("Zielona, zielona, zielona!")
+        a, z = self.zmiana("zolta", bool(f & ZOLTA))
+        if z and self.raz("zolta" + str(a), t, 4):
+            self.pilne("Zielona, można jechać." if a else "Żółta flaga, uważaj.")
+        for k, bit, tx, co in (("biala", F.white, "Biała flaga, ostatnie okrążenie.", 60), ("smieci", F.debris, "Śmieci na torze, uważaj.", 30),
+                               ("czerw", F.red, "Czerwona flaga, zwolnij.", 30)):
+            a, z = self.zmiana(k, bool(f & bit))
+            if z and not a and self.raz(k, t, co):
+                self.powiedz(tx, t, 15)
+        a, z = self.zmiana("nieb", bool(f & F.blue))
+        if z and not a and self.raz("z_tylu", t, 20):
+            self.powiedz("Niebieska flaga, szybszy z tyłu.", t, 4)
+        if not s.wyscig() or not f & F.checkered:
+            self.meta = None
+        elif self.meta is None:
+            self.meta = "flaga"
+        if self.meta == "flaga" and t - self.lc_t < 1:
+            self.meta, p = "koniec", s.moja_poz()
+            self.powiedz("Meta! Wygrywasz w klasie, gratulacje!" if p == 1 else f"Meta! Kończysz na pozycji {p}. " + ("Podium, świetnie!" if p < 4 else "Dobra robota.")
+                         if p else "Meta, dobra robota.", t, 20)
+
+    def start(self, t):
+        s = self.s
+        if not s.przed_startem() or self.byly.get("pola") == s.g("SessionNum", 0) or not self.raz("pola_t", t, 2):
+            return
+        p, k = s.moja_poz(), s.klasa()
+        if p:
+            self.byly["pola"] = s.g("SessionNum", 0)
+            sof, mokro = s.sof(k), s.g("TrackWetness", 0)
+            self.powiedz(f"Startujesz z pozycji {p}." + (f" Siła stawki {round(sof, -2)}." if sof else "")
+                         + (" Tor jest mokry, ostrożnie w pierwszym zakręcie." if mokro > 3 else " Powodzenia."), t, 30)
+
+    def koniec(self, t):
+        s = self.s
+        if not s.sciganie():
+            return
+        r, n, c = s.g("SessionTimeRemain", 604800), s.g("SessionLapsRemainEx", 32767), s.g("SessionTimeTotal", 0) or 0
+        if 0 <= r < 600000:
+            a = self.zmiana("czas", r)[0]
+            for m in (60, 30, 15, 10, 5, 2):
+                if a > m * 60 >= r and a - r < 5:
+                    self.powiedz("Została godzina." if m == 60 else f"{'Zostały' if m == 2 else 'Zostało'} {m} {odm(m, 'minuta', 'minuty', 'minut')}."
+                                 + (" " + random.choice(DOPING) if m == 5 else ""), t, 30)
+            if 1800 < c < 600000 and a > c / 2 >= r and a - r < 5 and not any(abs(c / 2 - m * 60) < 30 for m in (60, 30, 15)):
+                self.powiedz("Połowa wyścigu za nami.", t, 30)
+        if 0 <= n < 32000:
+            a, z = self.zmiana("okr", n)
+            if z and n < a and n in (10, 5, 3, 2):
+                self.powiedz(f"{'Zostały' if n < 5 else 'Zostało'} {n} {odm(n, 'okrążenie', 'okrążenia', 'okrążeń')}.", t, 20)
+
+    def okrazenia(self, t):
+        s = self.s
+        b = s.g("CarIdxBestLapTime") or []
+        w = [(b[i], i) for i in s.klasa() if i < len(b) and b[i] > 0]
+        rek = min(w) if w else None
+        kl = (s.g("SessionNum", 0), s.g("CarIdxClass")[s.ja] if s.g("CarIdxClass") else 0)
+        byl = self.byly.get("rek")
+        nowy = rek and byl and byl[0] == kl and rek[0] < byl[1] - .0005
+        if rek and (nowy or not byl or byl[0] != kl):
+            self.byly["rek"] = (kl, rek[0])
+        ost, naj = s.g("LapLastLapTime", -1), s.g("LapBestLapTime", -1)
+        z = self.zmiana("ost", ost)[1] and ost > 0
+        if nowy and rek[1] == s.ja:
+            self.raz("moj", t, 0)
+            self.powiedz(f"Najszybsze okrążenie w klasie, {czas(rek[0])}!", t)
+        elif z and naj > 0 and abs(ost - naj) < .0005 and s.g("LapCompleted", 0) > 2 and t - self.ost.get("moj", -99) > 5:
+            self.powiedz(f"Twoje najlepsze, {czas(ost)}.", t)
+        elif z and self.u("sp_okrcz"):
+            self.powiedz(f"{czas(ost)}.", t, 6)
+        if nowy and rek[1] != s.ja and s.g("LapCompleted", 0) > 2 and self.raz("rek", t, 120):
+            self.powiedz(f"Najszybszy w klasie {s.nazwisko(rek[1])}, {czas(rek[0])}.", t)
+
+    def incydenty(self, t):
+        s = self.s
+        n, co = s.g("PlayerCarMyIncidentCount", 0), INC.get(s.g("PlayerIncidents", 0) & 0xFF)
+        if co:
+            self.inc_co = (t, co)
+        if self.inc is None or n < self.inc:
+            self.inc = n
+        if n > self.inc and self.inc_t is None:
+            self.inc_t = t
+        if self.inc_t is None or t - self.inc_t < 1.5:  # gra dolicza punkty z jednego zdarzenia po kolei
+            return
+        ile, self.inc, self.inc_t = n - self.inc, n, None
+        pocz = self.inc_co[1] if self.inc_co and t - self.inc_co[0] < 4 else "Incydent"
+        lim = str(((s.g("WeekendInfo") or {}).get("WeekendOptions") or {}).get("IncidentLimit"))
+        zost = int(lim) - n if lim.isdigit() else None
+        kon = f" Do limitu zostało {zost}, uważaj." if zost is not None and 0 < zost <= 5 else f" Razem {n}."
+        self.powiedz(f"{pocz}, {ile} {odm(ile, 'punkt', 'punkty', 'punktów')}.{kon}", t, 12)
+
+    def auto(self, t):
+        s = self.s
+        if s.g("OnPitRoad"):
+            self.byly["napr"] = None
+            return
+        ob, op = s.g("PitRepairLeft", 0) or 0, s.g("PitOptRepairLeft", 0) or 0
+        a = self.byly.get("napr")
+        if a is None:
+            self.byly["napr"] = (ob, op)
+        elif (ob > a[0] + 1 or op > a[1] + 3) and self.raz("napr", t, 20):
+            self.byly["napr"] = (ob, op)
+            self.powiedz(f"Auto uszkodzone, obowiązkowa naprawa {round(ob)} {odm(round(ob), 'sekunda', 'sekundy', 'sekund')}." if ob > a[0] + 1 else
+                         f"Lekkie uszkodzenie, naprawa opcjonalna {round(op)} {odm(round(op), 'sekunda', 'sekundy', 'sekund')}.", t, 25)
+        w, byl = s.g("EngineWarnings", 0) or 0, self.byly.get("sil", 0)
+        self.byly["sil"] = w
+        for bit, tx in SILNIK:
+            if w & ~byl & bit and s.g("Speed", 0) > 15 and self.raz(tx, t, 180):
+                self.powiedz(tx, t)
+
+    def rywale(self, t):
+        s = self.s
+        if not s.sciganie() or s.g("OnPitRoad") or s.g("SessionFlags", 0) & ZOLTA or s.g("LapCompleted", 0) < 2:
+            return
+        k = s.kolejnosc()
+        if k and k[0] != self.byly.get("lid"):
+            if k[0] != self.byly.get("lid_k"):
+                self.byly["lid_k"], self.ost["lid_t"] = k[0], t
+            elif t - self.ost["lid_t"] > 6:
+                if self.byly.get("lid") is not None and k[0] != s.ja:
+                    self.powiedz(f"Nowy lider klasy, {s.nazwisko(k[0])}.", t)
+                self.byly["lid"] = k[0]
+        co = max(150.0, 2 * s.sr_okr())
+        for kr in (-1, 1):
+            i = s.sasiad(kr)
+            l = s.luka(i) if i is not None else None
+            if l is None or not .8 < abs(l) < 6 or (l > 0) != (kr < 0) or s.g("CarIdxOnPitRoad")[i]:
+                continue
+            x = s.trend(i)
+            if x is None or x > -.2 or x < -3 or not self.raz(f"trend{kr}", t, co):
+                continue
+            self.powiedz(f"Doganiasz. {s.nazwisko(i)} {sek(l)} sekundy z przodu, zyskujesz {sek(-x)} na okrążeniu." if kr < 0 else
+                         f"{s.nazwisko(i)} cię dogania. {sek(-l)} sekundy z tyłu, odrabia {sek(-x)} na okrążeniu.", t, 12)
+
+    # --- dodatki: tego spotter z gry nie ma --------------------------------------
+    def wypadki(self, t):
+        """Auto, które stoi na mojej drodze, zanim je zobaczę."""
+        s = self.s
+        v, dl, p = s.g("Speed", 0), s.dlugosc_toru(), s.g("CarIdxLapDistPct")
+        if v < 20 or not dl or not p or p[s.ja] < 0 or s.g("OnPitRoad") or not s.sciganie():
+            return
+        st, pow_, al, w = s.g("SessionTime", 0), s.g("CarIdxTrackSurface"), s.g("CarIdxOnPitRoad"), []
+        for i, x in s.wyp.items():
+            if i != s.ja and st - x < 1 and p[i] >= 0 and not (al and al[i]):
+                d = ((p[i] - p[s.ja] + .5) % 1 - .5) * dl
+                if 40 < d < max(250, min(700, v * 9)):
+                    w.append((d, i))
+        if not w:
+            return
+        d, i = min(w)
+        if t - self.ost.get(f"w{i}", -99) < 45 or not self.raz("wyp", t, 6):
+            return
+        for _, j in w:
+            self.ost[f"w{j}"] = t
+        poza = pow_ and pow_[i] == 0
+        self.pilne(("Auto poza torem" if poza else "Wypadek") + (" tuż przed tobą!" if d < 150 else f" przed tobą, {round(d / 100) * 100} metrów."))
+
+    def klasy(self, t):
+        """Szybsza klasa z tyłu: ile aut i jak daleko."""
+        s = self.s
+        if not s.sciganie() or s.g("OnPitRoad"):
+            return
+        kier, al, w = s.kierowcy(), s.g("CarIdxOnPitRoad"), []
+        moj = kier.get(s.ja, {}).get("CarClassEstLapTime") or 0
+        for i, d in kier.items():
+            e = d.get("CarClassEstLapTime") or 0
+            if i != s.ja and e and moj and e < moj * .98 and not (al and al[i]):
+                l = s.luka(i)
+                if l is not None and -4.5 < l < 0:
+                    w.append((-l, i))
+        w.sort()
+        if not w or w[0][0] > 2.2 or t - self.ost.get(f"k{w[0][1]}", -999) < 90 or not self.raz("z_tylu", t, 6):
+            return
+        for _, i in w:
+            self.ost[f"k{i}"] = t
+        n, naz = len(w), str(kier[w[0][1]].get("CarClassShortName") or "").strip() or "Szybsza klasa"
+        self.powiedz(f"{naz} z tyłu, {sek(w[0][0])} sekundy." if n == 1 else f"{naz} z tyłu, {sek(w[0][0])} sekundy. Razem {n} {odm(n, 'auto', 'auta', 'aut')}.", t, 2.5)

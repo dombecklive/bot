@@ -1,0 +1,154 @@
+"""Oficjalne numery i nazwy zakrętów. iRacing podaje tor i liczbę zakrętów, ale nie ich położenie,
+więc bierzemy je z tabeli torów, potem z sieci, a na końcu z kształtu mapy, gdy zgadza się z liczbą z gry."""
+import json
+import math
+import os
+import re
+import threading
+import unicodedata
+
+import glos
+
+TU = os.path.dirname(os.path.abspath(__file__))
+KAT = os.path.join(glos.DANE, "tory")
+ADRES = "https://raw.githubusercontent.com/Lovely-Sim-Racing/lovely-track-data/main/data/iracing/"
+try:
+    with open(os.path.join(TU, "tory.json"), encoding="utf-8") as _f:
+        TABELA = json.load(_f)
+except (OSError, ValueError):
+    TABELA = {}
+
+
+def skrot(nazwa):
+    """'spa 2024 up' -> 'spa-2024-up', tak nazywa tory źródło danych."""
+    t = unicodedata.normalize("NFKD", str(nazwa).lower()).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]+", "-", t).strip("-")
+
+
+def z_sieci(d):
+    """Plik ze źródła na nasz zapis [początek, koniec, numer, nazwa]. Numer tylko wtedy, gdy podany wprost."""
+    w = []
+    for t in d.get("turn") or []:
+        a, b = t.get("start", t.get("marker")), t.get("end", t.get("marker"))
+        n, nr = str(t.get("name") or "").strip(), str(t.get("number") or "")
+        m = re.fullmatch(r"(?:T|Turn |Corner )(\d+[A-C]?)(?:\s*-\s*(.+))?", n)
+        if m:
+            nr, n = nr or m[1], m[2] or ""
+        if isinstance(a, (int, float)) and isinstance(b, (int, float)) and 0 <= a < 1 and a <= b <= 1.1 and (n or nr):
+            w.append([a, min(b, 1), nr, n])
+    return sorted(w)
+
+
+def luki(pkt, dl, krok=12.0, promien=700.0):
+    """Łuki toru z punktów mapy: [(początek, szczyt, koniec, kąt w stopniach)], kąt dodatni w prawo."""
+    d = [0.0]
+    q = [tuple(p) for p in pkt] + [tuple(pkt[0])]
+    for a, b in zip(q, q[1:]):
+        d.append(d[-1] + math.hypot(b[0] - a[0], b[1] - a[1]))
+    if d[-1] <= 0:
+        return []
+    krok = max(krok, dl / len(pkt))
+    n, p, j = max(40, round(dl / krok)), [], 0
+    for i in range(n):
+        x = d[-1] * i / n
+        while d[j + 1] < x:
+            j += 1
+        u = (x - d[j]) / ((d[j + 1] - d[j]) or 1)
+        p.append((q[j][0] + (q[j + 1][0] - q[j][0]) * u, q[j][1] + (q[j + 1][1] - q[j][1]) * u))
+    h = [math.atan2(p[(i + 1) % n][0] - p[i][0], p[(i + 1) % n][1] - p[i][1]) for i in range(n)]
+    k = [(h[i] - h[i - 1] + math.pi) % (2 * math.pi) - math.pi for i in range(n)]
+    for _ in range(2):
+        k = [(k[i - 1] + 2 * k[i] + k[(i + 1) % n]) / 4 for i in range(n)]
+    prog = dl / n / promien
+    st = next((i for i in range(n) if abs(k[i]) <= prog), 0)
+    w, i = [], st
+    while i < st + n:
+        if abs(k[i % n]) <= prog:
+            i += 1
+            continue
+        j = i
+        while j + 1 < st + n and k[(j + 1) % n] * k[i % n] > 0 and abs(k[(j + 1) % n]) > prog:
+            j += 1
+        m = max(range(i, j + 1), key=lambda x: abs(k[x % n]))
+        w.append((i / n % 1, m / n % 1, j / n % 1, math.degrees(sum(k[x % n] for x in range(i, j + 1)))))
+        i = j + 1
+    return sorted(w, key=lambda x: x[1])
+
+
+def z_mapy(pkt, dl, ile):
+    """Numery z kształtu toru, tylko gdy liczba wyraźnych łuków zgadza się z liczbą zakrętów z gry."""
+    if not pkt or not ile or dl < 300:
+        return []
+    w = luki(pkt, dl)
+    kat = sorted((abs(x[3]) for x in w), reverse=True)
+    if len(kat) < ile or kat[ile - 1] < 15 or len(kat) > ile and kat[ile] > .55 * kat[ile - 1]:
+        return []
+    w = [x for x in w if abs(x[3]) >= kat[ile - 1]]
+    return [[a, b if b > a else 1.0, str(n), ""] for n, (a, _, b, _) in enumerate(w, 1)]
+
+
+class Numery:
+    def __init__(self, siec=True):
+        self.klucz, self.lista, self.wersja, self.siec, self.pytane = None, [], 0, siec, set()
+        self.szczyt = {}  # numer -> miejsce na torze, gdzie stoi na mapie
+
+    def ustaw(self, nazwa, ile, dl, pkt, ofic=None):
+        """Wołane co chwilę; liczy od nowa tylko po zmianie toru, mapy albo pobranego pliku."""
+        s = skrot(nazwa or "")
+        kl = (s, ile, round(dl), id(pkt) if pkt else 0, s in self.pytane and s in TABELA)
+        if kl == self.klucz:
+            return
+        self.klucz, self.szczyt = kl, {}
+        t = (TABELA.get(s) or {}).get("z") or self.z_dysku(s)
+        if ofic:  # numery z mapy iRacing są najważniejsze, z tabeli bierzemy tylko nazwy
+            self.szczyt = {x[2]: x[3] for x in ofic}
+            self.lista = [[a, b, nr, next((y[3] for y in t if y[0] <= sr <= y[1]), "")] for a, b, nr, sr in ofic]
+            self.wersja += 1
+            return
+        if not t and s and self.siec and s not in self.pytane:
+            self.pytane.add(s)
+            threading.Thread(target=self.pobierz, args=(s,), daemon=True).start()
+        if not any(x[2] for x in t):
+            g = z_mapy(pkt, dl, ile)
+            for x in g:  # nazwy dokładamy do numerów z mapy
+                sr = (x[0] + x[1]) / 2
+                x[3] = next((y[3] for y in t if y[0] - .004 <= sr <= y[1] + .004), "")
+            t = g or t
+        self.lista, self.wersja = [list(x) for x in t], self.wersja + 1
+
+    def z_dysku(self, s):
+        try:
+            with open(os.path.join(KAT, s + ".json"), encoding="utf-8") as f:
+                return z_sieci(json.load(f))
+        except (OSError, ValueError, AttributeError, TypeError):
+            return []
+
+    def pobierz(self, s):
+        """Nowy tor, którego nie ma w tabeli: jedna próba w tle."""
+        import requests
+        try:
+            r = requests.get(ADRES + s + ".json", timeout=8)
+            if r.status_code != 200:
+                return
+            d = r.json()
+            z = z_sieci(d)
+            if z:
+                os.makedirs(KAT, exist_ok=True)
+                with open(os.path.join(KAT, s + ".json"), "w", encoding="utf-8") as f:
+                    json.dump(d, f, ensure_ascii=False)
+                TABELA[s] = {"z": z}
+        except (requests.RequestException, OSError, ValueError, AttributeError, TypeError) as e:
+            print("tory:", type(e).__name__, flush=True)
+
+    def znajdz(self, pct, zapas=.02):
+        """Zakręt oficjalny w tym miejscu toru albo None."""
+        def odl(x):
+            return 0 if x[0] <= pct <= x[1] else min(abs(pct - x[0]), abs(pct - x[1]))
+        w = min(self.lista, key=lambda x: (odl(x), abs(pct - (x[0] + x[1]) / 2)), default=None)
+        return w if w and odl(w) <= zapas else None
+
+
+def ma_numer(nr, n):
+    """Czy numer '10-11' albo '10A' obejmuje n."""
+    m = [int(x) for x in re.findall(r"\d+", nr or "")]
+    return bool(m) and m[0] <= n <= m[-1]

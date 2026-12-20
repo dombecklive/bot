@@ -1,0 +1,148 @@
+"""Charakter trenera: krótkie docinki, a na życzenie także przekleństwa. Krytykujemy jazdę, nigdy człowieka.
+Fakty przychodzą gotowe i zostają bez zmian, tu dokładamy tylko zdanie przed nimi albo po nich."""
+import random
+import re
+from collections import deque
+
+# "+" na początku: zdanie idzie po radzie. {on|ona}: forma inżyniera i inżynierki
+TEKSTY = {
+    "rada": {
+        "": ["Dobra, słuchaj, bo tu jest robota.", "No dobrze, czas na niewygodną prawdę.", "Nie będę owijać w bawełnę.",
+             "To nie wygląda dobrze.", "Telemetria nie kłamie, niestety.", "Mam uwagi, i to konkretne.",
+             "Tu oddajesz czas za darmo.", "{Patrzyłem|Patrzyłam} na to i bolały mnie oczy.", "+Na razie jest tu średnio.",
+             "+Stać cię na więcej.", "+To prosta rzecz, tylko ją zrób.", "+Nie kombinuj, po prostu to popraw.",
+             "+Auto to potrafi, teraz kolej na ciebie.", "+Szkoda tak dobrego auta na taki przejazd.",
+             "+Wolałbym tego więcej nie oglądać.|+Wolałabym tego więcej nie oglądać.", "+Konkurencja ci za to dziękuje."],
+        "lekkie": ["Cholera, tu ucieka nam czas.", "Kurde, ten zakręt ci nie leży.", "Do diabła, przecież umiesz to lepiej.",
+                   "Szlag mnie trafia, jak na to patrzę.", "No kurde, skup się tutaj.", "Cholera, to boli w telemetrii.",
+                   "+Zrób to wreszcie porządnie, do cholery.", "+Kurde, to naprawdę nie jest trudne.",
+                   "+Do diabła, szkoda tego czasu.", "+Cholera, popraw to i jedziemy dalej."],
+        "mocne": ["Kurwa, tu oddajesz czas za darmo.", "No i co to, kurwa, było?", "Ja pierdolę, ten zakręt.",
+                  "Kurwa mać, przecież umiesz to lepiej.", "Ten przejazd był do dupy, mówię wprost.",
+                  "Spieprzyłeś to, ale da się naprawić.", "+Zrób to w końcu porządnie, kurwa.",
+                  "+Nie pierdol się z tym, tylko popraw.", "+To nie jest, kurwa, takie trudne.",
+                  "+Bo na razie to jest jazda do dupy."]},
+    "powtorka": {
+        "": ["Znowu to samo miejsce.", "Już o tym {mówiłem|mówiłam}.", "Wracamy do starego tematu.",
+             "Powtórzę, bo chyba nie dotarło.", "Dalej to samo, niestety.", "Nic się tu nie zmieniło.",
+             "Ten zakręt dalej wygrywa z tobą.", "Zdarta płyta, wiem.", "+Tak, znowu. Zrób to tym razem.",
+             "+Poprzednim razem też to {mówiłem|mówiłam}.", "+Czekam, aż w końcu to zobaczę.",
+             "+Może teraz spróbujemy naprawdę?", "+Ja mam czas, ale zegar nie.", "+Ile można o tym samym?",
+             "+Słuchasz mnie czy tylko radia?"],
+        "lekkie": ["Cholera, znowu to samo.", "Kurde, przecież już o tym {mówiłem|mówiłam}.", "Do diabła, dalej to robisz.",
+                   "Szlag by to trafił, znowu tutaj.", "No kurde, ile razy jeszcze?", "Cholera, ten zakręt cię prześladuje.",
+                   "+Posłuchaj mnie wreszcie, do cholery.", "+Kurde, zrób to choć raz.", "+Do diabła, spróbuj inaczej."],
+        "mocne": ["Kurwa, znowu to samo.", "Ja pierdolę, ile razy mam to mówić?", "Kurwa mać, dalej robisz to samo.",
+                  "Znowu to spieprzyłeś.", "No żesz kurwa, ten sam zakręt.", "Mówię jak do ściany, kurwa.",
+                  "+Posłuchaj mnie w końcu, kurwa.", "+Zrób to raz dobrze, do kurwy nędzy.",
+                  "+Bo mnie tu szlag trafi, kurwa."]},
+    "postep": {
+        "": ["No proszę, jednak można.", "O, ktoś mnie słuchał.", "Wreszcie to wygląda jak jazda.", "Nareszcie.",
+             "Nie {wierzyłem|wierzyłam}, a jednak.", "Dobra robota, zaskakująco dobra.", "Widzisz? Nie bolało.",
+             "+Nie przyzwyczajaj się, dalej patrzę.", "+Teraz tylko tego nie zepsuj.", "+Tak trzymaj, bez kombinowania.",
+             "+A teraz to samo w następnym.", "+Zapisuję ten dzień w kalendarzu.", "+Jednak warto było marudzić.",
+             "+Prawie się {wzruszyłem|wzruszyłam}.", "+Proszę tak częściej."],
+        "lekkie": ["No, cholera, wreszcie!", "Kurde, to było dobre.", "Cholera, jednak potrafisz.", "Niech mnie diabli, działa.",
+                   "No kurde, i o to chodziło.", "Do diabła, trzeba było tak od razu.", "+Kurde, aż miło popatrzeć.",
+                   "+Cholera, tylko tego nie zepsuj."],
+        "mocne": ["No i, kurwa, wreszcie!", "Kurwa, to było dobre.", "Ja pierdolę, jednak się da.", "Zajebiście.",
+                  "No i zajebiście, o to chodziło.", "Kurwa, trzeba było tak od razu.", "+Tylko tego teraz nie spieprz.",
+                  "+I tak masz jechać, kurwa."]},
+    "dobrze": {
+        "": ["Nie mam się do czego przyczepić, a {próbowałem|próbowałam}.", "Nudno, czyli dobrze.", "Dziwne, wszystko gra.",
+             "{Szukałem|Szukałam} błędów i nic.", "No i to rozumiem.", "Cicho tu dziś. Nie mam na co narzekać.",
+             "Przyznaję, jest porządnie.", "+Tylko bez popisów.", "+Nie osiadaj na laurach.", "+Nudna jazda to szybka jazda.",
+             "+Zaraz coś znajdę, spokojnie.", "+Oby tak do mety.", "+Tak ma być, koniec tematu.", "+Aż nie mam co robić.",
+             "+Zostaw to dokładnie tak, jak jest."],
+        "lekkie": ["Cholera, nie mam na co narzekać.", "Kurde, porządna robota.", "Do diabła, dobrze jedziesz.",
+                   "Niech mnie szlag, jest równo.", "No kurde, tak się jeździ.", "+Cholera, trzymaj to.",
+                   "+Kurde, tylko się nie rozluźnij.", "+Do diabła, dowieź to."],
+        "mocne": ["Kurwa, nie mam na co narzekać.", "Zajebiście to wygląda.", "Ja pierdolę, jak równo.", "No i tak się, kurwa, jeździ.",
+                  "Kurwa, porządna robota.", "+Tylko się teraz nie rozpierdol.", "+Dowieź to, kurwa, do mety.",
+                  "+Nie spieprz tego na koniec."]}}
+WSPOLNE = {
+    "": ["No i po co ci to było?", "Pięknie. Bardzo pięknie.", "To w planie wyścigu nie było.", "Widowiskowe, ale powolne.",
+         "Spokojnie, oddychaj i jedź dalej.", "Udam, że tego nie {widziałem|widziałam}.", "Dobra, zapominamy i jedziemy.",
+         "Głowa na miejsce i do roboty."],
+    "lekkie": ["Cholera, po co to było?", "No kurde, uważaj trochę.", "Do diabła, skup się.", "Szlag, szkoda wyścigu na takie rzeczy.",
+               "Kurde, spokojniej z tym."],
+    "mocne": ["No i po co to, kurwa, było?", "Ja pierdolę, uważaj.", "Kurwa mać, skup się.", "No to, kurwa, pięknie.",
+              "Nie odpierdalaj takich rzeczy."]}
+WPADKI = {
+    "poza_tor": {
+        "": ["Tor jest po drugiej stronie tej białej linii.", "Trawy dziś nie kosimy.", "Asfalt jest szybszy, sprawdź sobie.",
+             "Ładny skrót, tylko wolniejszy.", "Zwiedzasz okolicę czy się ścigasz?", "Za szeroko, dużo za szeroko.",
+             "Tor jest dość szeroki, zmieść się w nim."],
+        "lekkie": ["Cholera, trzymaj się toru.", "Kurde, tor jest obok.", "Gdzie ty jedziesz, do diabła?", "Szlag, znowu na pobocze."],
+        "mocne": ["Gdzie ty, kurwa, jedziesz?", "Tor jest, kurwa, obok.", "Wracaj na asfalt, do kurwy nędzy.", "Ja pierdolę, znowu trawa."]},
+    "kontakt_auto": {
+        "": ["To wyścig, nie samochodziki w lunaparku.", "Lusterka masz nie tylko dla ozdoby.", "Tamten też chciał dojechać.",
+             "Zostaw mu trochę miejsca, błagam.", "Lakier jest drogi, pamiętaj.", "Wyprzedzamy obok, nie przez środek.",
+             "Dwa auta, jedno miejsce. Fizyka wygrała."],
+        "lekkie": ["Cholera, uważaj na innych.", "Kurde, to nie jest demolka.", "Zostaw mu miejsce, do diabła.", "Szlag, i po co się pchać?"],
+        "mocne": ["Kurwa, nie wjeżdżaj w ludzi.", "Po co się tam, kurwa, pchałeś?", "To nie są, kurwa, samochodziki.",
+                  "Ja pierdolę, zostaw mu miejsce."]},
+    "kontakt_sciana": {
+        "": ["Ściana stała tam od początku.", "Ściana wygrała. Jak zawsze.", "Bandy się nie wyprzedza.", "To było głośno nawet u mnie.",
+             "Mechanicy już cię nie lubią.", "Beton nie ustępuje pierwszeństwa.", "Sprawdzam, czy wszystkie koła jadą z nami."],
+        "lekkie": ["Cholera, to musiało boleć auto.", "Kurde, ściana się nie odsunie.", "Do diabła, szkoda auta.", "Szlag, mechanicy mnie zjedzą."],
+        "mocne": ["Kurwa, ta ściana stoi tam od lat.", "Ja pierdolę, szkoda auta.", "No i rozpierdoliłeś auto.", "Kurwa mać, prosto w bandę."]},
+    "obrot": {
+        "": ["Przód miał być z przodu.", "Ładny piruet, ale sędziowie nie punktują.", "Meta jest w drugą stronę.",
+             "Gaz ma też pozycje pośrednie.", "Widok do tyłu też ciekawy?", "Tył auta miał inne plany.",
+             "Spokojniej z gazem, to nie włącznik światła."],
+        "lekkie": ["Cholera, delikatniej z gazem.", "Kurde, i jesteśmy tyłem.", "Do diabła, spokojniej tą nogą.", "Szlag, piruetów nie {zamawiałem|zamawiałam}."],
+        "mocne": ["Kurwa, delikatniej z gazem.", "Ja pierdolę, piruet.", "No i stoimy, kurwa, tyłem.", "Gaz to nie jest, kurwa, włącznik."]},
+    "incydent": {
+        "": ["Kolejny punkt do kolekcji.", "Incydenty się sumują, niestety.", "Oszczędzaj punkty, przydadzą się później.",
+             "To pójdzie w statystyki.", "Licznik incydentów właśnie ci podziękował.", "Czyściej, proszę.", "Sędzia notuje, ja też."],
+        "lekkie": ["Cholera, kolejny incydent.", "Kurde, jedź czyściej.", "Do diabła, uważaj na licznik.", "Szlag, znowu punkty."],
+        "mocne": ["Kurwa, kolejny incydent.", "Jedź, kurwa, czyściej.", "Ja pierdolę, znowu punkty.", "Przestań zbierać te jebane punkty."]}}
+SZANSA, SZANSA_WULG = .45, 1 / 3
+_bylo = {}
+
+
+def forma(t, kobieta):
+    """'+A|+B' to dwie całe wersje, '{a|b}' dwie formy słowa: dla inżyniera i dla inżynierki."""
+    if "|" in t and "{" not in t:
+        t = t.split("|")[kobieta]
+    return re.sub(r"\{([^|}]*)\|([^}]*)\}", lambda m: m[2] if kobieta else m[1], t)
+
+
+def wybierz(kat, zbiory, ust, kobieta, los):
+    """Tekst, którego nie było wśród ostatnich sześciu w tej kategorii."""
+    w = ust.get("wulgar") or ""
+    poz = "" if w not in ("lekkie", "mocne") or los.random() >= SZANSA_WULG else \
+        "lekkie" if w == "lekkie" or los.random() < .3 else "mocne"
+    lista = [x for z in zbiory for x in z[poz]]
+    b = _bylo.setdefault(kat, deque(maxlen=6))
+    t = los.choice([x for x in lista if x not in b] or lista)
+    b.append(t)
+    return forma(t, bool(kobieta))
+
+
+def dopraw(tekst, rodzaj, ust, kobieta=False, los=random):
+    if not tekst or not ust.get("tr_krytyka") or rodzaj not in TEKSTY or los.random() >= SZANSA:
+        return tekst
+    t = wybierz(rodzaj, [TEKSTY[rodzaj]], ust, kobieta, los)
+    return f"{tekst} {t[1:]}" if t[0] == "+" else f"{t} {tekst}"
+
+
+def po_wpadce(co, ust, kobieta=False, los=random):
+    if not ust.get("tr_krytyka"):
+        return None
+    return wybierz("wpadka", [WPADKI.get(co) or WPADKI["incydent"], WSPOLNE], ust, kobieta, los)
+
+
+def ton(ust, trener=False, los=random):
+    """Wskazówka dla AI. Idzie w wiadomości, bo zmiana instrukcji uruchamiałaby Claude od nowa."""
+    ust = ust or {}
+    w = ust.get("wulgar") or ""
+    kl = {"lekkie": "Kierowca sam prosił o luźny język: wpleć jedno lekkie przekleństwo, np. cholera, kurde, do diabła.",
+          "mocne": "Kierowca sam prosił o ostry język: wpleć jedno mocne polskie przekleństwo, naturalnie, jak kumpel z padoku."}.get(w)
+    if not kl or los.random() >= SZANSA_WULG:  # losujemy tu, bo model nie umie kląć "od czasu do czasu"
+        kl = "Bez przekleństw."
+    if not trener:
+        return f"TON: {kl}" if w in ("lekkie", "mocne") else ""
+    return "TON: " + ("Możesz krótko i z suchym humorem skrytykować jazdę, nigdy człowieka. " if ust.get("tr_krytyka")
+                      else "Rzeczowo i życzliwie, bez docinków. ") + kl

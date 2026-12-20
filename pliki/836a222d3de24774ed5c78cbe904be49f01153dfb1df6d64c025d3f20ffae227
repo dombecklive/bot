@@ -1,0 +1,37 @@
+"""Szacowana zmiana Safety Rating. iRacing nie podaje wzoru. Ten odtworzyła społeczność z oficjalnych wyników:
+Nishizumi SR, Maho Nishizumi, licencja MIT, github.com/nishizumi-maho/Nishizumi-SR. Średni błąd to około 0,03."""
+import math
+
+A, R, F0 = 1.5236, 1.4562, 3.4949
+OKNO = 1060.0  # tyle zakrętów pamięta średnia przy SR 1.xx; na każdy pełny punkt wyżej razy pierwiastek z dwóch
+
+
+def prog(klasa, pas):
+    """Zakręty na incydent odpowiadające pełnej liczbie SR w danej klasie licencji."""
+    return F0 * R ** (klasa + pas)
+
+
+def zmiana(poziom, sr, zakrety, inc):
+    """poziom: LicLevel z gry (1-24), sr: np. 4.62. Zwraca zmianę SR po przejechaniu tylu zakrętów z tyloma incydentami."""
+    if zakrety <= 0 or poziom < 1:
+        return 0.0
+    klasa, pas = (poziom - 1) // 4, (poziom - 1) % 4 + 1
+    okno = OKNO * 1.4142 ** (pas - 1) * {0: .69, 1: .83}.get(klasa, 1.0)
+    waga = 1 - math.exp(-zakrety / okno)
+    x = (1 - waga) / (prog(klasa, pas) * math.exp((sr - pas) / A)) + waga * inc / zakrety
+    cpi = 1 / max(x, 1e-9)
+    for _ in range(8):  # po przekroczeniu pełnej liczby ten sam wynik liczy się w sąsiednim pasie
+        n = pas + A * math.log(cpi / prog(klasa, pas))
+        if n >= pas + 1 and pas < 4:
+            pas += 1
+        elif n < pas and pas > 0:
+            pas -= 1
+        else:
+            break
+    return max(-3.0, min(3.0, max(0.0, min(4.99, n)) - sr))
+
+
+def waga(typ):
+    """Ile ważą zakręty i incydenty w danej części sesji (tabela z regulaminu iRacing)."""
+    t = typ.lower()
+    return 1.0 if "race" in t or "heat" in t else .35 if "lone" in t else .5 if any(x in t for x in ("qual", "warm", "pract")) else .35 if "trial" in t else 0.0

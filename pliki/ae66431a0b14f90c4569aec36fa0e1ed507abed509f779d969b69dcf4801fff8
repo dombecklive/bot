@@ -1,0 +1,63 @@
+"""Pola, które można wstawić do górnej i dolnej belki każdego okienka, oraz ustawienia boksu, kar i spottera."""
+
+# klucz -> (krótki podpis na belce, opis w ustawieniach)
+POLA = {
+    "sesja": ("", "Rodzaj sesji"), "zostalo": ("", "Czas albo okrążenia do końca"), "irl": ("IRL", "Godzina prawdziwa"),
+    "gra": ("Gra", "Godzina w grze"), "tor_t": ("Tor", "Temperatura toru"), "pow_t": ("Pow.", "Temperatura powietrza"),
+    "stan_toru": ("", "Stan toru: suchy, wilgotny, mokry"), "mokra": ("", "Czy sesja jest ogłoszona jako mokra"),
+    "deszcz": ("Deszcz", "Siła deszczu"), "wilg": ("Wilg.", "Wilgotność powietrza"), "wiatr": ("Wiatr", "Wiatr"),
+    "niebo": ("", "Zachmurzenie"), "guma": ("Guma", "Nagumowanie toru"), "tor": ("", "Nazwa toru"),
+    "okr": ("Okr.", "Numer okrążenia"), "poz": ("Poz.", "Pozycja w klasie"), "sof": ("SoF", "Siła stawki w klasie"),
+    "auta": ("Aut", "Liczba aut w klasie"), "inc": ("Inc.", "Incydenty i limit"), "flaga": ("", "Flaga"),
+    "paliwo": ("Pal.", "Paliwo na ile okrążeń"), "ost": ("Ost.", "Ostatnie okrążenie"), "naj": ("Naj.", "Najlepsze okrążenie"),
+    "delta": ("Δ", "Różnica do najlepszego"), "stint": ("Stint", "Okrążenia w stincie"), "pit_limit": ("Limit", "Limit prędkości w boksie")}
+GORA = {"relative": ["sesja", "zostalo", "inc"], "wyniki": ["sesja", "zostalo", "sof", "inc"], "kontrola": ["sesja", "zostalo", "flaga", "tor", "stan_toru", "gra"]}  # reszta paneli: pusto
+STOPKA = {"relative": ["tor_t", "stan_toru", "irl"], "wyniki": ["tor_t", "stan_toru", "gra", "irl"]}
+MAKS = 6  # tyle pól mieści jedna belka
+
+# Ustawienia główne i ich wartości domyślne
+DOM = {
+    "pit_licz": True, "pit_start": 5, "pit_gotowe": True, "pit_jazda": True, "pit_ustaw": True,
+    "kary": True, "kary_kasuj": False,
+    "sp_jedno": True, "sp_rzad": True, "sp_slowa": "pl", "sp_nadal": True, "sp_v": 1, "sp_glos": "darkman", "sp_radio": False,
+    "sp_flagi": True, "sp_wyp": True, "sp_klasy": True, "sp_inc": True, "sp_stan": True, "sp_ryw": True, "sp_okr": True, "sp_okrcz": False, "sp_konc": True, "sp_start": True, "sp_przod": True,
+    "rad": True, "rad_ekran": "", "rad_odstep": 18, "rad_pion": 50, "rad_wys": 20, "rad_szer": 26, "rad_v": 0, "rad_moc": 100,
+    "rad_zasieg": 7, "rad_tylko": "",
+    "over_auto": True, "over_byl": False, "ukl_osobny": True, "pal_krok": 0,  # over_byl: overlay był włączony, więc wróci w następnej sesji
+    "zesp": False, "zesp_haslo": "",
+    "tr_krytyka": True, "wulgar": ""}
+OPISY = {
+    "pit_licz": "Odliczaj dojazd do stanowiska", "pit_start": "Od ilu odliczać", "pit_ustaw": "Mów, gdy źle staniesz",
+    "pit_gotowe": "Mów, gdy paliwo i opony są gotowe", "pit_jazda": "Sygnał „Jazda!”",
+    "kary": "Wyjaśniaj czarne flagi", "kary_kasuj": "Przy karze sam odznacz obsługę w boksie",
+    "sp_glos": "Głos spottera", "sp_radio": "Brzmienie jak przez radio",
+    "sp_flagi": "Flagi: zielona, żółta, niebieska, biała, meta",
+    "sp_wyp": "Wypadek albo stojące auto przed tobą",
+    "sp_klasy": "Szybsza klasa z tyłu",
+    "sp_inc": "Punkty incydentów",
+    "sp_stan": "Uszkodzenia i temperatury silnika",
+    "sp_ryw": "Kto kogo dogania, nowy lider klasy",
+    "sp_okr": "Najlepsze okrążenia: twoje i w klasie",
+    "sp_okrcz": "Czas każdego okrążenia",
+    "sp_konc": "Ile zostało do mety",
+    "sp_start": "Pozycja startowa przed wyścigiem",
+    "sp_jedno": "Mów, gdy obok jest jedno auto", "sp_rzad": "Mów, gdy trzy auta lub więcej są w rzędzie", "sp_slowa": "Jak mówić", "sp_nadal": "Przypominaj, że auto nadal jest obok",
+    "sp_przod": "Ostrzegaj, gdy przed tobą jadą trzy auta obok siebie",
+    "rad": "Pomarańczowe paski, gdy ktoś jest obok", "rad_ekran": "Monitor z grą", "rad_odstep": "Odległość od środka ekranu",
+    "rad_pion": "Wysokość na ekranie", "rad_wys": "Długość pasków", "rad_szer": "Grubość", "rad_moc": "Jasność",
+    "rad_zasieg": "Ile metrów przed i za tobą", "rad_tylko": "Kiedy pokazywać",
+    "ukl_osobny": "Osobny układ okienek w powtórce i menu",
+    "over_auto": "Okienka tylko podczas sesji",
+    "zesp": "Wymieniaj dane z zespołem",
+    "tr_krytyka": "Trener może krytykować", "wulgar": "Przekleństwa"}
+WYBORY = {"sp_slowa": (("pl", "Trzy w rzędzie"), ("en", "Three wide")),
+          "rad_tylko": (("", "Zawsze podczas jazdy"), ("overlay", "Tylko w overlay")),
+          "wulgar": (("", "Wyłączone"), ("lekkie", "Lekkie"), ("mocne", "Mocne"))}
+
+# Ikony obok nazwiska i na mapie: kod -> opis w legendzie
+IKONY = {"wypadek": "Wypadek: stoi albo ledwo się toczy", "naprawa": "Musi zjechać do naprawy (meatball)", "czarna": "Czarna flaga, ma karę",
+         "zwin": "Slowdown, musi zwolnić", "dsq": "Dyskwalifikacja", "boks": "Jedzie w alei serwisowej", "stanowisko": "Stoi na stanowisku",
+         "kamera": "Kamera powtórki pokazuje to auto"}
+
+# Tematy spottera w kolejności w ustawieniach
+TEMATY = ("sp_flagi", "sp_wyp", "sp_klasy", "sp_inc", "sp_stan", "sp_ryw", "sp_okr", "sp_okrcz", "sp_konc", "sp_start")

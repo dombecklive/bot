@@ -1,0 +1,105 @@
+"""Zamienia tekst inżyniera na taki, który lektor przeczyta po ludzku (liczby, skróty, nazwy zakrętów)."""
+import json
+import os
+import re
+
+try:
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "wymowa.json"), encoding="utf-8") as _f:
+        WYMOWA = json.load(_f)
+except (OSError, ValueError):
+    WYMOWA = {}
+# Najdłuższe najpierw, żeby "Druids Corner" nie stało się samym "Druids"
+NAZWY = re.compile(r"(?<!\w)(" + "|".join(re.escape(x) for x in sorted(WYMOWA, key=len, reverse=True)) + r")(?!\w)") if WYMOWA else None
+
+J = ["zero", "jeden", "dwa", "trzy", "cztery", "pięć", "sześć", "siedem", "osiem", "dziewięć", "dziesięć",
+     "jedenaście", "dwanaście", "trzynaście", "czternaście", "piętnaście", "szesnaście", "siedemnaście",
+     "osiemnaście", "dziewiętnaście"]
+D = ["", "", "dwadzieścia", "trzydzieści", "czterdzieści", "pięćdziesiąt", "sześćdziesiąt", "siedemdziesiąt",
+     "osiemdziesiąt", "dziewięćdziesiąt"]
+S = ["", "sto", "dwieście", "trzysta", "czterysta", "pięćset", "sześćset", "siedemset", "osiemset", "dziewięćset"]
+PORZ = ["", "pierwsz", "drug", "trzec", "czwart", "piąt", "szóst", "siódm", "ósm", "dziewiąt", "dziesiąt",
+        "jedenast", "dwunast", "trzynast", "czternast", "piętnast", "szesnast", "siedemnast", "osiemnast",
+        "dziewiętnast"]
+PORZ_D = {20: "dwudziest", 30: "trzydziest", 40: "czterdziest", 50: "pięćdziesiąt", 60: "sześćdziesiąt"}
+DOP = {1: "jednego", 2: "dwóch", 3: "trzech", 4: "czterech", 5: "pięciu"}
+ZENSKIE = r"(?:sekund|minut|opon)"
+
+
+def slownie(n, rodzaj="m"):
+    if n >= 1000:
+        return str(n)
+    w = [S[n // 100]] if n >= 100 else []
+    r = n % 100
+    if r >= 20:
+        w += [D[r // 10]] + ([J[r % 10]] if r % 10 else [])
+    elif r or not w:
+        w.append(J[r])
+    if n == 1:
+        return {"m": "jeden", "z": "jedna", "n": "jedno"}[rodzaj]
+    if rodzaj == "z" and w[-1] == "dwa":
+        w[-1] = "dwie"
+    return " ".join(w)
+
+
+def porzadkowy(n, celownik=False):
+    """3 -> trzecia (pozycja), celownik: trzeciej."""
+    if not 0 < n < 70:
+        return slownie(n)
+
+    def kon(t):
+        if t == "drug":
+            return "drugiej" if celownik else "druga"
+        if t == "trzec":
+            return "trzeciej" if celownik else "trzecia"
+        return t + ("ej" if celownik else "a")
+    if n < 20:
+        return kon(PORZ[n])
+    return kon(PORZ_D[n // 10 * 10]) + (" " + kon(PORZ[n % 10]) if n % 10 else "")
+
+
+def _ulamek(m):
+    c, u, rzecz = int(m[1]), m[2], m[3] or ""
+    zen = bool(re.match(r"\s*" + ZENSKIE, rzecz))
+    if len(u) == 1:
+        d = int(u)
+        if d == 0:  # 9,0 sekundy -> dziewięć sekund
+            if rzecz.strip() in ODM:
+                a, b, k = ODM[rzecz.strip()]
+                f = a if c == 1 else b if c % 10 in (2, 3, 4) and c % 100 not in (12, 13, 14) else k
+                return slownie(c, "z" if zen else "n" if "okr" in rzecz else "m") + " " + f
+            return slownie(c, "z" if zen else "m") + rzecz
+        dz = {1: "jedna dziesiąta", 2: "dwie dziesiąte"}.get(d) or (
+            slownie(d) + (" dziesiąte" if d < 5 else " dziesiątych"))
+        return (slownie(c, "z" if zen else "n" if "okr" in rzecz else "m") + " i " if c else "") + dz + rzecz
+    d = int(u)  # dwa miejsca: dwa sześćdziesiąt, dwa zero pięć
+    if d == 0:
+        return slownie(c) + rzecz
+    return slownie(c) + (" zero " if u[0] == "0" else " ") + slownie(d) + rzecz
+
+
+ODM = {"sekundy": ("sekunda", "sekundy", "sekund"), "litra": ("litr", "litry", "litrów"),
+       "okrążenia": ("okrążenie", "okrążenia", "okrążeń")}
+
+
+def czytaj(t):
+    if NAZWY:
+        t = NAZWY.sub(lambda m: WYMOWA[m[1]], t)
+    t = t.replace(" · ", ", ")
+    # 1:32,4 -> jeden trzydzieści dwa i cztery
+    t = re.sub(r"\b(\d):([0-5]\d),(\d)\b", lambda m: f"{slownie(int(m[1]))} {'zero ' if m[2][0] == '0' else ''}{slownie(int(m[2]))} i {slownie(int(m[3]))}", t)
+    t = re.sub(r"\b(Zakręty|zakręty) (\d+)-(\d+)", r"\1 \2 i \3", t)
+    t = re.sub(r"(?<=\d)(?=[A-C]\b)", " ", t)
+    t = re.sub(r"(?i)\biRacing\b", "aj rejsing", t)
+    t = re.sub(r"(?i)\b(two|three|four|five) wide\b",
+               lambda m: {"w": "tu", "h": "fri", "o": "for", "i": "fajf"}[m[1][1].lower()] + " łajd", t)
+    t = re.sub(r"\s*%", " procent", t)
+    t = re.sub(r"(?<=\d) ?L\b", " litra", t)
+    t = re.sub(r"(\d)\.(\d)", r"\1,\2", t)  # AI czasem pisze kropkę w ułamku
+    t = re.sub(r"\b([Nn]a pozycji) (\d+)", lambda m: m[1] + " " + porzadkowy(int(m[2]), True), t)
+    t = re.sub(r"\bPozycja (\d+) na (\d+)", lambda m: f"Pozycja {porzadkowy(int(m[1]))}, na {slownie(int(m[2]))}", t)
+    t = re.sub(r", (\d+) ogólnie", lambda m: f", {porzadkowy(int(m[1]))} ogólnie", t)
+    t = re.sub(r"\bz ([1-5]) okr", lambda m: f"z {DOP[int(m[1])]} okr", t)
+    t = re.sub(r"(\d+),(\d{1,2})( (?:sekundy|litra|okrążenia)\b)?", _ulamek, t)
+    t = re.sub(r"(\d+)(?= " + ZENSKIE + ")", lambda m: slownie(int(m[1]), "z"), t)
+    t = re.sub(r"(\d+)(?= okr)", lambda m: slownie(int(m[1]), "n"), t)
+    return re.sub(r"\d+", lambda m: slownie(int(m[0])), t)

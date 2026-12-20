@@ -1,0 +1,198 @@
+"""Udawany wyścig wielu klas: start z pól, postoje, tankowanie. Służy do trybu demo i testów."""
+import bisect
+import math
+import time
+
+# nazwisko, klasa, czas okrążenia, stint w okrążeniach
+AUTA = [("Jan Kowalski", 1, 90.0, 99), ("Adam Nowak", 1, 89.4, 9), ("Erik Svensson2", 1, 90.3, 11),
+        ("Luca Rossi", 1, 90.2, 10), ("Tom Becker", 1, 90.8, 12), ("Paul Martin", 1, 91.4, 10),
+        ("Max Weber", 2, 80.0, 14), ("Leo Silva", 2, 80.6, 13)]
+POLA = [2, 0, 1, 3, 4, 5, -2, -1]  # miejsce na starcie (ujemne = szybsza klasa z przodu)
+ALEJA, STOI = 45.0, 25.0
+
+
+def kszt(p):
+    """Prędkość zmienna wzdłuż toru: proste i zakręty."""
+    return 1 + 0.35 * math.sin(2 * math.pi * p) + 0.2 * math.sin(6 * math.pi * p)
+
+
+SR = sum(1 / kszt(i / 1000) for i in range(1000)) / 1000
+
+
+def _ksztalt(p):
+    """Wymyślony tor zamknięty w metrach."""
+    a = 2 * math.pi * p
+    r = 420 + 130 * math.sin(2 * a + .6) + 90 * math.cos(3 * a) + 35 * math.sin(5 * a)
+    return 1.35 * r * math.sin(a), r * math.cos(a)
+
+
+# Ten sam tor z punktami co równy odcinek drogi, bo LapDistPct to procent drogi
+_PKT = [_ksztalt(i / 4000) for i in range(4001)]
+_DL = [0.0]
+for _a, _b in zip(_PKT, _PKT[1:]):
+    _DL.append(_DL[-1] + math.hypot(_b[0] - _a[0], _b[1] - _a[1]))
+
+
+def na_torze(p):
+    x = (p % 1) * _DL[-1]
+    i = min(bisect.bisect_right(_DL, x) - 1, 3999)
+    u = (x - _DL[i]) / (_DL[i + 1] - _DL[i])
+    return tuple(_PKT[i][k] + (_PKT[i + 1][k] - _PKT[i][k]) * u for k in (0, 1))
+
+
+LIC = ["A 3.45", "A 4.12", "B 2.87", "A 2.31", "C 3.90", "D 2.55", "P 4.40", "A 4.99"]
+LICK = {"A": "0x0153db", "B": "0x00c702", "C": "0xfeec04", "D": "0xfc8a27", "P": "0x1a1a1a"}
+IR = [2180, 2940, 2410, 1990, 1720, 1350, 4350, 3610]
+
+
+class Auto:
+    def __init__(self, n):
+        self.nazwa, self.kl, self.czas, self.stint = AUTA[n]
+        self.d = 1 - 0.002 * (POLA[n] + 3)
+        self.start = self.d
+        self.boks = 0.0       # ile jeszcze stoi
+        self.postoje, self.poz, self.ost, self.naj, self.t_linia = [], 0, -1.0, -1.0, None
+
+
+class Demo:
+    is_initialized = is_connected = True
+
+    def __init__(self, zegar=time.monotonic, dlugosc=2700, paliwo=38.0):
+        self.zegar, self.t0, self.t, self.dlugosc = zegar, zegar(), 0.0, dlugosc
+        self.auta = [Auto(i) for i in range(len(AUTA))]
+        self.paliwo, self.bak, self.pit = paliwo, 60.0, {"PitSvFlags": 0, "PitSvFuel": 0.0, "PitSvTireCompound": 0}
+        self.wpis = {}
+        self.freeze_var_buffer_latest()
+
+    def startup(self):
+        return True
+
+    def shutdown(self):
+        pass
+
+    def replay_search(self, tryb=0): pass
+
+    def replay_search_session_time(self, ses=0, ms=0): pass
+
+    def replay_set_play_position(self, tryb=0, klatka=0): pass
+
+    def replay_set_play_speed(self, v=0, wolno=False): pass
+
+    def cam_switch_num(self, nr, grupa=1, kamera=0):
+        self.kam = next((i for i in range(len(self.auta)) if str(i * 7 + 4) == str(nr)), 0)
+
+    kam = 0
+
+    def pit_command(self, c, p=0):
+        s = self.pit
+        if c == 0: s["PitSvFlags"] = 0
+        elif c == 1: s["PitSvFlags"] |= 32
+        elif c == 2:
+            s["PitSvFlags"] |= 16
+            s["PitSvFuel"] = float(p or s["PitSvFuel"])
+        elif c in (3, 4, 5, 6): s["PitSvFlags"] |= 1 << (c - 3)
+        elif c == 7: s["PitSvFlags"] &= ~15
+        elif c == 8: s["PitSvFlags"] |= 64
+        elif c == 9: s["PitSvFlags"] &= ~32
+        elif c == 10: s["PitSvFlags"] &= ~64
+        elif c == 11: s["PitSvFlags"] &= ~16
+        elif c == 12: s["PitSvTireCompound"] = p
+
+    def ruch(self, dt):
+        self.t += dt
+        if self.t < 2:  # chwila na polach startowych
+            return
+        for n, a in enumerate(self.auta):
+            if a.boks > 0:
+                a.boks -= dt
+                if a.boks <= 0:
+                    a.start = a.d
+                    if n == 0:
+                        if self.pit["PitSvFlags"] & 16:
+                            self.paliwo = min(self.bak, self.paliwo + self.pit["PitSvFuel"])
+                        else:
+                            self.paliwo = max(self.paliwo, 30.0)
+                        self.pit["PitSvFlags"] = 0
+                continue
+            st = a.d
+            a.d += kszt(a.d % 1) * SR * dt / a.czas * (self.blad(a.d) if n == 0 else 1)
+            if n == 0:
+                self.paliwo = max(0.0, self.paliwo - 2.6 * (a.d - st) * (1 + 0.3 * math.sin(2 * math.pi * a.d)))
+            if int(a.d) > int(st):
+                if a.t_linia is not None:
+                    a.ost = self.t - a.t_linia
+                    a.naj = a.ost if a.naj < 0 else min(a.naj, a.ost)
+                a.t_linia = self.t
+                # Jak w iRacing: oficjalna pozycja zmienia się dopiero na linii mety
+                a.poz = 1 + sum(1 for b in self.auta if b.kl == a.kl and b.d > a.d)
+                if a.d - a.start > a.stint - 0.5 or (n == 0 and self.paliwo < 3.2):
+                    a.boks = ALEJA
+                    a.postoje.append(a.d - a.start)
+
+    def freeze_var_buffer_latest(self):
+        cel = self.zegar() - self.t0
+        while self.t < cel - 1e-9:
+            self.ruch(min(0.05, cel - self.t))
+        a, ja = self.auta, self.auta[0]
+        stoi = [ALEJA - 10 - STOI < x.boks <= ALEJA - 10 for x in a]
+        self.v = {
+            "SessionUniqueID": 1, "SessionNum": 0, "SessionState": 4 if self.t >= 2 else 3, "SessionFlags": 0,
+            "SessionTime": self.t, "SessionTimeRemain": max(0, self.dlugosc - self.t), "SessionLapsRemainEx": 32767,
+            "IsOnTrack": True, "OnPitRoad": ja.boks > 0, "PlayerCarIdx": 0, "PitstopActive": stoi[0],
+            "PlayerCarClassPosition": ja.poz, "PlayerCarPosition": ja.poz + 2,
+            "PlayerCarMyIncidentCount": 4, "Lap": int(ja.d), "LapDistPct": ja.d % 1,
+            "LapLastLapTime": ja.ost, "LapBestLapTime": ja.naj, "FuelLevel": self.paliwo, "CarLeftRight": 1, "CamCarIdx": self.kam, "CamGroupNumber": 1,
+            "LapDeltaToBestLap": .3 * math.sin(self.t / 25), "LapDeltaToBestLap_OK": ja.naj > 0,
+            "CarIdxLapDistPct": [x.d % 1 for x in a], "CarIdxEstTime": [x.d % 1 * 90 for x in a],
+            "CarIdxLap": [int(x.d) for x in a], "CarIdxClassPosition": [x.poz for x in a],
+            "CarIdxClass": [x.kl for x in a], "CarIdxOnPitRoad": [x.boks > 0 for x in a],
+            "CarIdxTrackSurface": [1 if s else 2 if x.boks > 0 else 3 for s, x in zip(stoi, a)],
+            "CarIdxLastLapTime": [x.ost for x in a], "CarIdxBestLapTime": [x.naj for x in a],
+            # Jak w iRacing: sześć próbek na klatkę
+            "VelocityX": [0.0 if ja.boks > 0 or self.t < 2 else self.predkosc(ja.d)] * 6,
+            "Speed": 0.0 if ja.boks > 0 or self.t < 2 else self.predkosc(ja.d), "Throttle": self.pedaly(ja.d)[0],
+            "Brake": self.pedaly(ja.d)[1], "SteeringWheelAngle": -1.2 * math.sin(self.kurs(ja.d + .004) - self.kurs(ja.d - .004)) * 4, "VelocityY": [0.0] * 6,
+            "YawNorth": self.kurs(ja.d), "CarIdxTireCompound": [0, 0, 1, 0, 1, 0, 0, 0],
+            "SplitTimeInfo": {"Sectors": [{"SectorNum": i, "SectorStartPct": x} for i, x in enumerate((0, .34, .71))]},
+            "SessionTimeOfDay": 50000 + self.t, "Skies": 1, **{k + "coldPressure": 152.0 for k in ("LF", "RF", "LR", "RR")}, **{"PitSv" + k + "P": 152.0 for k in ("LF", "RF", "LR", "RR")},
+            **{k + "tempC" + x: 78.0 + 3 * n + m for n, k in enumerate(("LF", "RF", "LR", "RR")) for m, x in enumerate("LMR")},
+            **{k + "wear" + x: .98 for k in ("LF", "RF", "LR", "RR") for x in "LMR"}, "FastRepairAvailable": 1,
+            "AirTemp": 19.0, "RelativeHumidity": 0.55, "TrackTempCrew": 27.0, "WindVel": 4.0, "WindDir": 4.0,
+            "Precipitation": 0.0, "TrackWetness": 1, "WeatherDeclaredWet": False,
+            "DriverInfo": {"DriverCarFuelMaxLtr": self.bak, "DriverCarMaxFuelPct": 1.0,
+                           "DriverCarEstLapTime": 90.0,
+                           "DriverTires": [{"TireIndex": 0, "TireCompoundType": "Hard"},
+                                           {"TireIndex": 1, "TireCompoundType": "Wet"}],
+                           "Drivers": [{"CarIdx": i, "CarPath": "demo", "UserName": x.nazwa, "CarNumber": str(i * 7 + 4), "IRating": IR[i],
+                                        "LicString": LIC[i], "LicColor": LICK[LIC[i][0]],
+                                        "CarClassColor": "0xffda59" if x.kl == 2 else "0x33ceff",
+                                        "CarClassShortName": "LMP2" if x.kl == 2 else "GT3",
+                                        "CarClassEstLapTime": 80 if x.kl == 2 else 90} for i, x in enumerate(a)]},
+            "SessionInfo": {"Sessions": [{"SessionType": "Race"}]},
+            "WeekendInfo": {"TrackID": 0, "TrackLength": f"{_DL[-1] / 1000:.2f} km", "WeekendOptions": {"IncidentLimit": 17}}}
+        self.v.update({o + "wear" + s: 0.93 for o in ("LF", "RF", "LR", "RR") for s in "LMR"})
+        for n, o in enumerate(("LF", "RF", "LR", "RR")):
+            self.v[f"dp{o}TireChange"] = float(self.pit["PitSvFlags"] >> n & 1)
+        self.v.update(self.pit)
+        self.v.update(self.wpis)
+
+    @staticmethod
+    def blad(d):
+        """Twoje auto w demo na większości okrążeń zwalnia za bardzo w jednym zakręcie, żeby trener miał co mówić."""
+        return 1 - .13 * math.exp(-((d % 1 - .56) / .035) ** 2) if int(d) % 4 != 1 else 1.0
+
+    def predkosc(self, d):
+        return kszt(d % 1) * SR / self.auta[0].czas * _DL[-1] * self.blad(d)
+
+    def pedaly(self, d):
+        """Gaz i hamulec odtworzone ze zmiany prędkości."""
+        a = (self.predkosc(d + .002) - self.predkosc(d - .002)) / .004 / self.auta[0].czas
+        return (1.0, 0.0) if a > -.2 else (0.0, min(1.0, -a / 8)) if a < -.8 else (0.0, 0.0)
+
+    @staticmethod
+    def kurs(p):
+        (x0, y0), (x1, y1) = na_torze(p - .0005), na_torze(p + .0005)
+        return math.atan2(x1 - x0, y1 - y0)  # od północy zgodnie z zegarem
+
+    def __getitem__(self, k):
+        return self.v.get(k)

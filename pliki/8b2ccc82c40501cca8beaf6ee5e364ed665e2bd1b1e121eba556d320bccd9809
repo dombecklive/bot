@@ -1,0 +1,560 @@
+"""Trener: porównuje przejazdy przez każdy zakręt ze wzorem i mówi, gdzie i dlaczego uciekają sekundy.
+
+Wszystkie liczby pochodzą z telemetrii. AI, jeśli jest włączone, tylko układa z nich zdanie."""
+import json
+import os
+import re
+from collections import deque
+from statistics import median, pstdev
+
+import glos
+import numery
+
+KAT = os.path.join(glos.DANE, "trener")
+KROK = 4.0  # co ile metrów zapisujemy okrążenie
+# Ustawienia i ich wartości domyślne
+DOM = {"trener": True, "tr_co": 3, "tr_prog": 0.1, "tr_ile": 1, "tr_wzor": "idealny", "tr_nazwy": "oba", "tr_ai_co": "", "tr_ai": True,
+       "tr_trening": True, "tr_kwal": False, "tr_wyscig": True, "tr_przyp": False, "tr_pochwal": True,
+       "tr_hamowanie": True, "tr_szczyt": True, "tr_gaz": True, "tr_toczenie": True, "tr_wyjazdy": True, "tr_rownosc": True}
+TEMATY = (("hamowanie", "Hamowanie: punkt, siła, ABS"), ("szczyt", "Prędkość w zakręcie"), ("gaz", "Powrót do gazu"),
+          ("toczenie", "Toczenie bez gazu i hamulca"), ("wyjazdy", "Wyjazdy poza tor i incydenty"),
+          ("rownosc", "Powtarzalność"))
+WZORY = (("idealny", "Moje najlepsze przejazdy zakrętów"), ("najlepszy", "Moje najlepsze okrążenie"),
+         ("klasa", "Najszybszy w mojej klasie"))
+
+
+def ul(x, m=1):
+    return f"{x:.{m}f}".replace(".", ",")
+
+
+def sek(x):
+    return f"{ul(max(x, .05), 1 if x >= .095 else 2)} sekundy"
+
+
+def odm(n, a, b, c):
+    n = abs(int(n))
+    return a if n == 1 else b if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14) else c
+
+
+def metry(x):
+    return int(max(5, round(abs(x) / 5) * 5))
+
+
+def znajdz_zakrety(v, ham):
+    """Zakręty jako doliny prędkości na okrążeniu wzorcowym: [(początek, szczyt, koniec)] w punktach siatki."""
+    n = len(v)
+    g = [sum(v[max(0, i - 2):i + 3]) / len(v[max(0, i - 2):i + 3]) for i in range(n)]
+    gora, doly, szczyty, w_dol = 0, [], [], False
+    dol = 0
+    for i in range(1, n):
+        d = max(2.0, .05 * g[gora])
+        if not w_dol:
+            if g[i] >= g[gora]:
+                gora = i
+            elif g[i] < g[gora] - d:
+                szczyty.append(gora)
+                w_dol, dol = True, i
+        elif g[i] <= g[dol]:
+            dol = i
+        elif g[i] > g[dol] + d:
+            doly.append(dol)
+            w_dol, gora = False, i
+    if w_dol and dol < n - 3:
+        doly.append(dol)
+    w, pocz = [], 0
+    for k, s in enumerate(doly):
+        if k + 1 < len(doly):
+            p = szczyty[k + 1]
+            # Granica trochę przed hamowaniem, żeby zbyt wczesny hamulec liczył się do właściwego zakrętu
+            kon = p - int(min(80 / KROK, .35 * (p - s)))
+        else:
+            kon = n - 1
+        w.append((pocz, s, kon))
+        pocz = kon
+    return w
+
+
+class Okrazenie:
+    """Przejazd przeliczony na równe odcinki drogi."""
+
+    def __init__(self, pr, n):
+        # pr: (pct, t, v, gaz, hamulec, kierownica, abs, źle, tłok); pct od lekko < 0 do lekko > 1
+        self.t, self.v, self.gaz, self.ham, self.kier, self.abs, self.zle, self.tlok = ([] for _ in range(8))
+        j = 0
+        for i in range(n + 1):
+            p = i / n
+            while j < len(pr) - 2 and pr[j + 1][0] < p:
+                j += 1
+            a, b = pr[j], pr[j + 1]
+            u = min(1.0, max(0.0, (p - a[0]) / (b[0] - a[0]))) if b[0] > a[0] else 0.0
+            for k, l in enumerate((self.t, self.v, self.gaz, self.ham, self.kier), 1):
+                l.append(a[k] + (b[k] - a[k]) * u)
+            self.abs.append(a[6])
+            self.zle.append(a[7])
+            self.tlok.append(a[8])
+        t0 = self.t[0]
+        self.t = [x - t0 for x in self.t]
+        self.czas = self.t[-1]
+        self.czyste = not any(x[7] for x in pr)
+
+    def zapis(self):
+        return {"t": [round(x, 3) for x in self.t], "v": [round(x, 2) for x in self.v],
+                "gaz": [round(x, 2) for x in self.gaz], "ham": [round(x, 2) for x in self.ham],
+                "kier": [round(x, 2) for x in self.kier]}
+
+    @classmethod
+    def odczyt(cls, d):
+        o = cls.__new__(cls)
+        for k in ("t", "v", "gaz", "ham", "kier"):
+            setattr(o, k, d[k])
+        n = len(o.t)
+        o.abs, o.zle, o.tlok, o.czas, o.czyste = [False] * n, [False] * n, [False] * n, o.t[-1], True
+        return o
+
+    def zakret(self, a, s, b):
+        """Co kierowca zrobił w zakręcie. Miejsca w metrach od początku odcinka."""
+        v, gaz, ham = self.v, self.gaz, self.ham
+        # Najwolniejszy punkt szukany blisko szczytu ze wzoru, bo odcinek kończy się przed następnym hamowaniem
+        od, do = a + (s - a) // 3, min(b, s + max(4, (b - s) // 3))
+        m = min(range(od, do + 1), key=lambda i: v[i])
+        h = next((i for i in range(a, m + 1) if ham[i] > .1), None)
+        g = m
+        if gaz[m] < .25:
+            while g < b and gaz[g] < .25:
+                g += 1
+        else:
+            while g > a and gaz[g - 1] >= .25:
+                g -= 1
+            if g == a:
+                g = m
+        luz = sum(self.t[i + 1] - self.t[i] for i in range(h if h is not None else a, max(g, m)) if gaz[i] < .05 and ham[i] < .05)
+        naj, odjete = 0.0, False
+        for i in range(g, b - int((b - g) * .15)):
+            naj = max(naj, gaz[i])
+            if naj > .6 and gaz[i] < naj - .35:
+                odjete = True
+                break
+        w = min(b, s + int(120 / KROK), (s + b) // 2 + 1) if b > s else b
+        return {"t": self.t[b] - self.t[a], "vmin": v[m] * 3.6, "ham": None if h is None else (h - a) * KROK,
+                "sila": max(ham[a:m + 1]), "gaz": (g - a) * KROK, "luz": luz, "odjete": odjete, "vwyj": v[w] * 3.6,
+                "abs": sum(self.t[i + 1] - self.t[i] for i in range(a, m) if self.abs[i]),
+                "czas_ham": sum(self.t[i + 1] - self.t[i] for i in range(a, m) if ham[i] > .1),
+                # Gdy auto wjeżdża tu już po wypadku, winny jest poprzedni zakręt
+                "zle": any(self.zle[a:b + 1]) and not self.zle[a], "tlok": self.zle[a] or any(self.tlok[a:b + 1])}
+
+
+class Trener:
+    def __init__(self, ust):
+        self.ust = ust
+        self.klucz = None
+        self.czysc()
+
+    def u(self, k):
+        return self.ust.get(k, DOM[k])
+
+    def czysc(self):
+        self.dl, self.n = 0.0, 0
+        self.wzor, self.zakr, self.wz, self.naj = None, [], [], []
+        self.pr, self.ost, self.okr = None, None, deque(maxlen=12)
+        self.nowe, self.od_rady, self.fokus, self.ost_strata = False, 0, None, None
+        self.ryw, self.ofic = {}, None
+
+    # --- wybór toru i zapis --------------------------------------------------------
+    def tor(self, klucz, dl):
+        """klucz: auto, tor i nawierzchnia. dl: długość toru w metrach."""
+        if klucz == self.klucz or dl < 300:
+            return
+        self.czysc()
+        self.klucz, self.dl, self.n = klucz, dl, max(60, round(dl / KROK))
+        try:
+            with open(self.plik(), encoding="utf-8") as f:
+                d = json.load(f)
+            if any(len(d["wzor"][x]) != self.n + 1 or sum(d["wzor"][x]) is None for x in ("t", "v", "gaz", "ham", "kier")):
+                return
+            wzor = Okrazenie.odczyt(d["wzor"])
+            zakr, wz, naj = d["zakrety"], d["idealne"], d["najlepsze"]
+            assert len(zakr) == len(wz) == len(naj) and d["baza"] > 0 and wzor.czas > 0
+            assert all(0 <= z["a"] <= z["s"] <= z["b"] <= self.n and z["kier"] and z["nazwa"] + "" is not None for z in zakr)
+            wzory = [wzor.zakret(z["a"], z["s"], z["b"]) for z in zakr]
+            assert all(w.keys() == x.keys() and x["t"] > 0 and x["vmin"] + x["vwyj"] + x["gaz"] + x["luz"] + x["abs"] + x["sila"]
+                       + (x["ham"] or 0) >= 0 for w, p in ((wzory, wz), (wzory, naj)) for w, x in zip(w, p))
+            self.wzor, self.zakr, self.wz, self.naj, self.baza = wzor, zakr, wz, naj, d["baza"]
+            self._nazwij()
+        except (OSError, ValueError, KeyError, TypeError, AssertionError):
+            pass
+
+    def plik(self):
+        return os.path.join(KAT, re.sub(r"\W", "_", str(self.klucz)) + ".json")
+
+    def zapisz(self):
+        try:
+            os.makedirs(KAT, exist_ok=True)
+            with open(self.plik() + ".tmp", "w", encoding="utf-8") as f:
+                json.dump({"wzor": self.wzor.zapis(), "zakrety": self.zakr, "idealne": self.wz, "najlepsze": self.naj,
+                           "baza": self.baza}, f, ensure_ascii=False)
+            os.replace(self.plik() + ".tmp", self.plik())
+        except OSError as e:
+            print("trener:", e, flush=True)
+
+    def od_nowa(self):
+        k, self.klucz = self.klucz, None
+        dl = self.dl
+        self.czysc()
+        if k:
+            self.klucz, self.dl, self.n = k, dl, max(60, round(dl / KROK))
+            try:
+                os.remove(self.plik())
+            except OSError:
+                pass
+
+    # --- zbieranie okrążenia ---------------------------------------------------------
+    def krok(self, pct, t, v, gaz, ham, kier, abs_, zle, tlok, dobrze):
+        st, self.ost = self.ost, (pct, t)
+        if not dobrze or pct < 0 or not self.n:
+            self.pr = self.ost = None
+            return
+        if st is None:
+            return
+        meta = st[0] > .9 and pct < .1
+        dp, dt = pct - st[0] + (1 if meta else 0), t - st[1]
+        if dt == 0:
+            return
+        if dp > .05 or dp < -.005 or not 0 < dt <= .6:
+            self.pr = None
+            return
+        x = (t, v, gaz, ham, kier, abs_, zle, tlok)
+        if meta:
+            stary, self.pr = self.pr, [(st[0] - 1, st[1]) + self.x_ost, (pct,) + x]
+            if stary and stary[0][0] <= 0:
+                stary.append((1 + pct,) + x)
+                self._gotowe(Okrazenie(stary, self.n))
+        elif self.pr:
+            if pct > self.pr[-1][0]:
+                self.pr.append((pct,) + x)
+            elif zle:  # obrót albo cofanie: ślad zostaje przy ostatnim punkcie
+                self.pr[-1] = self.pr[-1][:7] + (True,) + self.pr[-1][8:]
+        self.x_ost = x[1:]
+
+    x_ost = (0.0, 0.0, 0.0, 0.0, False, False, False)
+
+    def _gotowe(self, o):
+        if self.wzor and o.czas > 1.35 * self.wzor.czas:  # spacer, zwiedzanie, powrót po wypadku
+            return
+        if o.czyste and (not self.wzor or o.czas < self.wzor.czas):
+            nowy = not self.wzor or o.czas < .99 * self.baza
+            self.wzor = o
+            if nowy:  # zakręty wyznacza dopiero wyraźnie lepsze okrążenie, więc numery się nie zmieniają co chwilę
+                self._wyznacz()
+            self.naj = [o.zakret(z["a"], z["s"], z["b"]) for z in self.zakr]
+            zapis = True
+        else:
+            zapis = False
+        if not self.wzor:
+            return
+        p = [o.zakret(z["a"], z["s"], z["b"]) for z in self.zakr]
+        for i, x in enumerate(p):
+            # Postój albo obrót bez incydentu to nie technika jazdy
+            x["tlok"] = x["tlok"] or not x["zle"] and x["t"] > self.wz[i]["t"] + max(3, .4 * self.wz[i]["t"])
+            if not x["zle"] and not x["tlok"] and x["t"] < self.wz[i]["t"]:
+                self.wz[i], zapis = x, True
+        self.okr.append((o, p))
+        self.nowe, self.od_rady = True, self.od_rady + 1
+        if zapis:
+            self.zapisz()
+
+    def _wyznacz(self):
+        stare, self.baza = self.zakr, self.wzor.czas
+        self.zakr = []
+        for a, s, b in znajdz_zakrety(self.wzor.v, self.wzor.ham):
+            # iRacing: kierownica w lewo to kąt dodatni
+            k = sum(self.wzor.kier[max(a, s - 5):s + 6])
+            z = {"a": a, "s": s, "b": b, "kier": "lewy" if k > 0 else "prawy", "nazwa": ""}
+            for x in stare:
+                if x["nazwa"] and abs(x["s"] - s) * KROK < 60:
+                    z["nazwa"] = x["nazwa"]
+            self.zakr.append(z)
+        self.wz = [self.wzor.zakret(z["a"], z["s"], z["b"]) for z in self.zakr]
+        # Wcześniejsze okrążenia liczymy jeszcze raz na nowych odcinkach
+        self.okr = deque(((o, [o.zakret(z["a"], z["s"], z["b"]) for z in self.zakr]) for o, _ in self.okr), maxlen=12)
+        for _, p in self.okr:
+            for i, x in enumerate(p):
+                if not x["zle"] and not x["tlok"] and x["t"] < self.wz[i]["t"]:
+                    self.wz[i] = x
+        self.fokus, self.ryw = None, {}
+        self._nazwij()
+
+    def oficjalne(self, num):
+        """num: numery.Numery z zakrętami toru; None albo pusta lista, gdy toru nie znamy."""
+        self.ofic = num
+        self._nazwij()
+
+    def _nazwij(self):
+        """Przypisuje hamowaniom oficjalny numer i nazwę zakrętu."""
+        bylo = {}
+        for z in self.zakr:
+            x = self.ofic.znajdz(z["s"] / self.n) if self.ofic else None
+            z["nr"], z["oryg"], z["czesc"] = (x[2], x[3], bylo.get(id(x), 0)) if x else ("", "", 0)
+            if x:
+                bylo[id(x)] = z["czesc"] + 1
+
+    # --- rywale ------------------------------------------------------------------
+    def rywal(self, i, d, kiedy):
+        """Czasy zakrętów auta i; kiedy(dystans) mówi, o której tam było. Wołane co sekundę."""
+        r = self.ryw.setdefault(i, {"d": d, "t": {}})
+        st, r["d"] = r["d"], d
+        if not 0 < d - st < .2:
+            return
+        for k, z in enumerate(self.zakr):
+            b = z["b"] / self.n
+            x = int(d) + b
+            if x > d:
+                x -= 1
+            if st < x <= d:
+                t0, t1 = kiedy(x - (z["b"] - z["a"]) / self.n), kiedy(x - 1e-6)
+                if t0 is not None and t1 is not None and .75 * self.wz[k]["t"] < t1 - t0 < 1.3 * self.wz[k]["t"]:
+                    r["t"].setdefault(k, deque(maxlen=5)).append(t1 - t0)
+
+    def czas_rywala(self, i, k):
+        t = self.ryw.get(i, {}).get("t", {}).get(k)
+        return median(t) if t else None
+
+    # --- analiza --------------------------------------------------------------------
+    def nazwa(self, k):
+        z, jak = self.zakr[k], self.u("tr_nazwy")
+        nr, n = z.get("nr") or "", z["nazwa"] or z.get("oryg") or ""
+        if nr and (jak != "nazwa" or not n):
+            t = f"{'Zakręty' if '-' in nr else 'Zakręt'} {nr}" + (f" · {n}" if n and jak == "oba" else "")
+        elif n:
+            t = n
+        else:  # nieznany tor: to nasz numer hamowania, a nie oficjalny numer zakrętu
+            t = f"Hamowanie {k + 1}"
+        return t + (", druga część" if z.get("czesc") else "")
+
+    def szukaj(self, n):
+        """Hamowanie w zakręcie o oficjalnym numerze n; liczba ujemna, gdy zakręt jest, ale bez hamowania."""
+        if not any(z.get("nr") for z in self.zakr):
+            return n - 1 if 0 < n <= len(self.zakr) else None
+        for k, z in enumerate(self.zakr):
+            if numery.ma_numer(z["nr"], n):
+                return k
+        return -1 if any(numery.ma_numer(x[2], n) for x in self.ofic.lista) else None
+
+    def przejazdy(self, k, ile):
+        """Ostatnie przejazdy bez tłoku: (czyste, z wyjazdem). Wyjazdy osobno, bo psują średnie."""
+        p = [x[k] for _, x in list(self.okr)[-ile:] if not x[k]["tlok"]]
+        return [x for x in p if not x["zle"]], [x for x in p if x["zle"]]
+
+    def ocena(self, k, ile, lider=None):
+        """{'strata', 'powody': [(temat, co jest źle, co zrobić, skrót)]} albo None, gdy brak danych.
+        Strata i przyczyny to średnie z tych samych przejazdów. 'ukryte': przyczyna jest w wyłączonym temacie."""
+        dobre, zle = self.przejazdy(k, ile)
+        if not dobre and not zle:
+            return None
+        wz = (self.naj if self.u("tr_wzor") == "najlepszy" else self.wz)[k]
+        rt = self.czas_rywala(lider, k) if lider is not None and self.u("tr_wzor") == "klasa" else None
+        pow_ = self._powody(wz, dobre) if dobre else []
+        if not pow_ and len(dobre) > 1 and sum(p["t"] for p in dobre) / len(dobre) - wz["t"] >= max(.35, 3 * self.u("tr_prog")):
+            # Błąd tylko na części okrążeń ginie w średniej, więc patrzymy na wolniejszą połowę
+            wolne = sorted(dobre, key=lambda p: -p["t"])[:(len(dobre) + 1) // 2]
+            pow_ = [(a, "Nie zawsze, ale " + b[0].lower() + b[1:], c, d) for a, b, c, d in self._powody(wz, wolne) if a != "rownosc"]
+        strata = sum(p["t"] for p in dobre + zle) / len(dobre + zle) - (rt if rt is not None else wz["t"])
+        if zle:
+            n = len(zle)
+            pow_.insert(0, ("wyjazdy", "Wyjeżdżasz tu poza tor albo łapiesz incydent" + (f", ostatnio {n} razy" if n > 1 else ""),
+                            "Wejdź spokojniej i najpierw dowieź czysty przejazd", "wyjazd poza tor"))
+            strata = max(strata, self.u("tr_prog"))  # incydent jest ważny także wtedy, gdy nie kosztował czasu
+        widac = [p for p in pow_ if self.u("tr_" + p[0])]
+        ukryte = bool(pow_) and not widac
+        if not pow_ and rt is not None and wz["t"] - rt > .05:
+            widac.append(("klasa", "Nawet twój najlepszy przejazd jest tu wolniejszy od najszybszego auta w klasie",
+                          "Spróbuj innej linii albo punktu hamowania", "szukaj innej linii"))
+        elif not pow_ and strata >= max(.35, 3 * self.u("tr_prog")):
+            widac.append(("inne", "Nie widzę jednej wyraźnej przyczyny", "Sprawdź linię przejazdu, a hamulec i gaz zostaw bez zmian",
+                          "sprawdź linię"))
+        return {"k": k, "strata": strata, "powody": widac, "zle": len(zle), "rywal": rt is not None, "ukryte": ukryte,
+                "pewne": len(dobre) + len(zle) > 1}
+
+    @staticmethod
+    def _powody(wz, dobre):
+        """Przyczyny od najbardziej podstawowej: lekki hamulec wymusza wczesny punkt, a toczenie wolny środek."""
+        def sr(n):
+            x = [p[n] for p in dobre if p[n] is not None]
+            return sum(x) / len(x) if x else None
+        w, t, h, luz = [], [p["t"] for p in dobre], sr("ham"), sr("luz")
+        dv, dw, dg = sr("vmin") - wz["vmin"], sr("vwyj") - wz["vwyj"], sr("gaz") - wz["gaz"]
+        dh = h - wz["ham"] if h is not None and wz["ham"] is not None else 0
+        # Nierówność jest przyczyną, gdy część przejazdów jest dobra, a reszta nie
+        sr_t = sum(t) / len(t)
+        if len(t) >= 3 and pstdev(t) > max(.14, .014 * sr_t) and 3 * sum(x < wz["t"] + .35 * (sr_t - wz["t"]) for x in t) >= len(t):
+            w.append(("rownosc", f"Jedziesz tu nierówno, różnice sięgają {sek(max(t) - min(t))}",
+                      "Wybierz jeden punkt hamowania i trzymaj się go", "nierówno"))
+        pozno = dh >= 6 and (abs(dv) > 2 or dw < -2.5 or dg > 8)
+        if pozno:
+            w.append(("hamowanie", f"Hamujesz około {metry(dh)} metrów za późno i psujesz wyjście",
+                      "Zahamuj wcześniej i skup się na wyjściu", f"hamuj {metry(dh)} m wcześniej"))
+        if sr("abs") - wz["abs"] > .3 and sr("abs") > .4 * sr("czas_ham"):
+            w.append(("hamowanie", "Za długo hamujesz na granicy ABS", "Odpuść trochę nacisk, gdy ABS zaczyna pracować", "mniej ABS"))
+        elif wz["ham"] is not None and h is not None and wz["sila"] - sr("sila") > .15:
+            w.append(("hamowanie", "Hamujesz za lekko", "Wciśnij hamulec mocniej na początku, potem płynnie odpuszczaj",
+                      "mocniejszy hamulec"))
+        elif dh <= -8 and -dh - max(0, (wz["vmin"] ** 2 - sr("vmin") ** 2) / 12.96 / 26) > 6:  # ponad to, co wynika z wolniejszego środka
+            w.append(("hamowanie", f"Hamujesz około {metry(dh)} metrów za wcześnie", "Przesuń hamowanie trochę dalej",
+                      f"hamuj {metry(dh)} m później"))
+        if luz - wz["luz"] > .2:
+            w.append(("toczenie", f"Przez {sek(luz)} toczysz się bez gazu i hamulca",
+                      "Przejdź z hamulca na gaz bez przerwy", "nie tocz się"))
+        if dv <= -3 and not pozno:
+            n = round(-dv)
+            w.append(("szczyt", f"W środku zakrętu jesteś o {n} {odm(n, 'kilometr', 'kilometry', 'kilometrów')} na godzinę za wolny",
+                      "Puść hamulec wcześniej i pozwól autu jechać", f"+{n} km/h w środku"))
+        elif dv >= 3 and dw <= -3 and dh > -8:
+            w.append(("szczyt", "Wjeżdżasz za szybko i tracisz na wyjściu", "Zwolnij trochę na wejściu, gaz dasz wcześniej",
+                      "wolniej na wejściu"))
+        if dg >= 8 and not pozno:
+            w.append(("gaz", f"Gaz dodajesz około {metry(dg)} metrów za późno", "Szukaj gazu wcześniej, ale płynnie",
+                      f"gaz {metry(dg)} m wcześniej"))
+        if sum(p["odjete"] for p in dobre) * 2 > len(dobre) and not wz["odjete"]:
+            w.append(("gaz", "Dodajesz gaz i musisz go odjąć", "Poczekaj chwilę i dodaj gaz raz, a do końca", "jeden ruch gazem"))
+        return w
+
+    def oceny(self, ile=None, lider=None):
+        if not self.wzor or len(self.okr) < 1:
+            return []
+        ile, self.lider = ile or min(6, max(2, self.od_rady)), lider
+        o = [self.ocena(k, ile, lider) for k in range(len(self.zakr))]
+        return sorted((x for x in o if x), key=lambda x: -x["strata"] - .3 * x["zle"])
+
+    lider = None
+
+    def gotowy(self):
+        return bool(self.wzor and len(self.okr) >= 2)
+
+    def rada(self, lider=None):
+        """Najważniejsze rzeczy do powiedzenia teraz; czyści licznik okrążeń."""
+        o = self.oceny(None, lider)
+        wazne = [x for x in o if x["strata"] >= self.u("tr_prog") and x["powody"]][:int(self.u("tr_ile"))]
+        postep = None
+        if self.fokus is not None and self.ost_strata is not None and self.u("tr_pochwal"):
+            x = next((x for x in o if x["k"] == self.fokus), None)
+            if x and not x["zle"] and self.ost_strata - x["strata"] >= max(.07, .4 * self.ost_strata):
+                postep = (self.fokus, self.ost_strata - x["strata"])
+        n, self.od_rady = min(6, max(2, self.od_rady)), 0
+        self.fokus = wazne[0]["k"] if wazne else None
+        self.ost_strata = wazne[0]["strata"] if wazne else None
+        # Bez wystarczających danych i bez rady trener sam się nie odzywa
+        dosc = sum(x["pewne"] for x in self.oceny(6, lider)) >= .7 * len(self.zakr)
+        return {"ile": n, "wazne": wazne, "postep": postep, "dosc": dosc}
+
+    def zdanie(self, x, pierwsze=True):
+        t = f"{self.nazwa(x['k'])}."
+        if x["powody"][0][0] != "wyjazdy":
+            t += (f" Tracisz tu średnio {sek(x['strata'])}"
+                  + (" do najszybszego w klasie." if x.get("rywal") else "."))
+        p = x["powody"][:2]
+        t += f" {p[0][1]}."
+        # Drugi powód tylko wtedy, gdy rada jest jedna, żeby nie zalewać słowami
+        if len(p) > 1 and pierwsze and self.u("tr_ile") == 1:
+            t += f" {p[1][1]}."
+        return t + f" {p[0][2]}."
+
+    def tekst(self, r):
+        w = []
+        if r["postep"]:
+            k, o = r["postep"]
+            w.append(f"Jest postęp. {self.nazwa(k)}, zyskałeś {sek(o)}.")
+        w += [self.zdanie(x, n == 0) for n, x in enumerate(r["wazne"])]
+        if not r["wazne"]:
+            w.append(self.bez_rady(r))
+        return " ".join(w)
+
+    def bez_rady(self, r):
+        """Gdy nie ma o czym radzić. Strata bez znanej przyczyny też jest podana, bo inaczej byłaby to nieprawda."""
+        o = self.oceny(max(6, r["ile"]), self.lider)
+        x, n, ile = next(iter(o), None), len(self.zakr), sum(x["pewne"] for x in o)
+        if not x or x["strata"] < self.u("tr_prog"):
+            # Przejazdy tuż za innym autem są pomijane, a jeden przejazd to za mało, żeby coś stwierdzić
+            if ile < .7 * n:
+                return f"Za mało przejazdów bez aut w pobliżu. Oceniłem na razie {ile} z {n} zakrętów."
+            if ile < n:
+                return f"W zakrętach, które oceniłem, nie tracisz więcej niż {sek(self.u('tr_prog'))}. Trzymaj to tempo."
+            return f"Nigdzie nie tracisz więcej niż {sek(self.u('tr_prog'))}. Trzymaj to tempo."
+        return (f"{'Nie mówię o tym, bo temat jest wyłączony' if x['ukryte'] else 'Nie widzę wyraźnego błędu'}. "
+                f"Najwięcej czasu zostaje tu: {self.nazwa(x['k'])}, średnio {sek(x['strata'])}.")
+
+    def fakty(self, r):
+        """To samo dla AI, jako suche dane."""
+        w = [f"Analiza z ostatnich okrążeń: {r['ile']}."]
+        if r["postep"]:
+            w.append(f"Postęp: {self.nazwa(r['postep'][0])}, zysk {sek(r['postep'][1])}.")
+        for x in r["wazne"]:
+            w.append(f"{self.nazwa(x['k'])} ({self.zakr[x['k']]['kier']})" + ("" if x["powody"][0][0] == "wyjazdy" else f": strata {sek(x['strata'])}") + ". Co jest źle: "
+                     + "; ".join(p[1] for p in x["powody"][:3]) + f". Rada: {x['powody'][0][2]}.")
+        if not r["wazne"]:
+            w.append(self.bez_rady(r))
+        return "\n".join(w)
+
+    def przypomnienie(self, k, lider=None):
+        x = self.ocena(k, 6, lider)
+        return f"{self.nazwa(k)}: {x['powody'][0][2][0].lower()}{x['powody'][0][2][1:]}." if x and x["powody"] else None
+
+    def opis_zakretu(self, k, lider=None):
+        if not 0 <= k < len(self.zakr):
+            n = len(self.zakr)
+            return f"Na tym torze {odm(n, 'jest', 'są', 'jest')} {n} {odm(n, 'zakręt', 'zakręty', 'zakrętów')}, w których zwalniasz." if n else None
+        x = self.ocena(k, 6, lider)
+        if x is None:
+            return f"{self.nazwa(k)}. Nie mam jeszcze twojego czystego przejazdu."
+        if not x["powody"] and x["strata"] >= self.u("tr_prog"):
+            return (f"{self.nazwa(k)}. Tracisz tu średnio {sek(x['strata'])}, " +
+                    ("ale temat, którego to dotyczy, masz wyłączony." if x["ukryte"] else "ale nie widzę wyraźnego błędu."))
+        if not x["powody"] and not x["pewne"]:
+            return f"{self.nazwa(k)}. Mam dopiero jeden przejazd bez auta w pobliżu, to za mało na ocenę."
+        if not x["powody"]:
+            return f"{self.nazwa(k)}. Tu jest dobrze, tracisz najwyżej {sek(max(.05, x['strata']))}."
+        return self.zdanie(x)
+
+    # --- kiedy mówić ------------------------------------------------------------------
+    def hamowania(self):
+        return [z["a"] + int((w["ham"] if w["ham"] is not None else max(0, (z["s"] - z["a"]) * KROK - 60)) / KROK)
+                for z, w in zip(self.zakr, self.wz)]
+
+    def do_hamowania(self, pct, k=None):
+        """Sekundy do hamowania w zakręcie k albo w najbliższym."""
+        if not self.wzor or not self.zakr:
+            return None
+        t, i = self.wzor.t, min(self.n, max(0, int(pct * self.n)))
+        h = self.hamowania()
+        return min((t[x] - t[i]) % self.wzor.czas for x in (h if k is None else [h[k]]))
+
+    def prosta(self, pct):
+        """Czy jest teraz dość miejsca, żeby coś powiedzieć przed następnym hamowaniem."""
+        d = self.do_hamowania(pct)
+        if d is None:
+            return True
+        # Na krętym torze wystarczy najdłuższa prosta, jaka tam jest
+        t, h = self.wzor.t, self.hamowania()
+        s = [z["s"] for z in self.zakr]
+        naj = max((t[h[(k + 1) % len(h)]] - t[s[k]]) % self.wzor.czas for k in range(len(h)))
+        return d >= min(6.0, .75 * naj)
+
+    # --- okno -----------------------------------------------------------------------
+    def widok(self, lider=None):
+        """Dane zakładki Trener."""
+        if not self.gotowy():
+            n = len(self.okr)
+            return {"stan": "Przejedź pełne, czyste okrążenie" if not self.wzor else
+                    "Wzór gotowy. Przejedź jeszcze jedno okrążenie" if n else "Mam twój wzór z poprzedniej jazdy. Przejedź dwa okrążenia",
+                    "wiersze": [], "fokus": None}
+        w = [{"k": x["k"], "nr": self.zakr[x["k"]].get("nr") or ("" if self.zakr[x["k"]].get("oryg") else str(x["k"] + 1)), "nazwa": self.nazwa(x["k"]), "kier": self.zakr[x["k"]]["kier"], "strata": x["strata"],
+              "rada": x["powody"][0][3] if x["powody"] else "za mało danych" if not x["pewne"] else "dobrze" if x["strata"] < self.u("tr_prog") else "bez wyraźnego błędu"} for x in self.oceny(min(6, len(self.okr)), lider)]
+        idealny = sum(x["t"] for x in self.wz)
+        return {"stan": "", "wiersze": w, "fokus": self.fokus, "ost": self.okr[-1][0].czas, "naj": self.wzor.czas, "idealny": idealny}
+
+
+def liczby(t):
+    return set(re.findall(r"\d+(?:,\d+)?", re.sub(r"(\d)\.(\d)", r"\1,\2", t)))
+
+
+def zgodne(t, fakty):
+    """Czy AI nie dodało żadnej liczby od siebie."""
+    return bool(t) and liczby(t) <= liczby(fakty)

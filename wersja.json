@@ -1,0 +1,208 @@
+{
+"wersja": "1.9.1",
+"baza": 1,
+"opis": [
+"Aktualizacje z chmury: program sam powie o nowej wersji, a wgrasz ją jednym przyciskiem",
+"Numery zakrętów na mapie stoją przy swoich łukach",
+"Klik w incydent trafia we właściwy moment powtórki",
+"Mniejsze zużycie procesora"
+],
+"pliki": {
+"__pycache__/ai.cpython-312.pyc": [
+"b41cb3213a99c907d7012c358db8cb6982455d601758d408511900d5e4863b98",
+23872
+],
+"__pycache__/aktualizacja.cpython-312.pyc": [
+"0db5da9679b7e1792c4fc7314ee06c0b2209cb7951530ef5e424259a03273b82",
+16792
+],
+"__pycache__/boks.cpython-312.pyc": [
+"f41c5da4c3d363f2b940ce5f391d5f590dc79991eb995e4b12315c85b9be268f",
+34554
+],
+"__pycache__/czytaj.cpython-312.pyc": [
+"8bfae7643425e9abfaff43f65182c2636bd7f02ffb4f447527c9e86d568ec7c9",
+9806
+],
+"__pycache__/demo.cpython-312.pyc": [
+"23bdd07cb8f28b5171b8c2b6bf0e853e46349a5e22d3a2930371cd52308acd85",
+20350
+],
+"__pycache__/druzyna.cpython-312.pyc": [
+"65556a8922f97574f982e58707f4510340ac31458a17eebb8d82c628c23e4dfb",
+15999
+],
+"__pycache__/gadka.cpython-312.pyc": [
+"f1fff1dfd03c7a737e4c3ca14210484e7a838fb912ce9dce4a101b4851f1bdb3",
+12533
+],
+"__pycache__/glos.cpython-312.pyc": [
+"44a55862d031f7ef95dea1e697973cb091717a1672004ddafd640bf22cad5bc7",
+43487
+],
+"__pycache__/info.cpython-312.pyc": [
+"3a1611a0a145c02044a4c327ad16e9b9f032d4548984954eeb11c55b9190893d",
+5731
+],
+"__pycache__/inzynier.cpython-312.pyc": [
+"1ae7b2b99a4675ecbf6332bc5f5fa6aeb9041603fcd6b0b2e40745dd3a6e20f1",
+230045
+],
+"__pycache__/komendy.cpython-312.pyc": [
+"adf3952ab42361ac2ef4ea7d5552389194f9ccfa6092501d9051893708a4709d",
+17646
+],
+"__pycache__/kontrola.cpython-312.pyc": [
+"b234288331b6d551e5fb4fdd559a5448d98bb1b40b56568a33e7506adba21489",
+32445
+],
+"__pycache__/mapa.cpython-312.pyc": [
+"3487bfe935ccf673841efa4dd3f505abf6248abc3435e31a959cd2334d279344",
+10551
+],
+"__pycache__/numery.cpython-312.pyc": [
+"0f6cc0504403ab54c2c4536fe989327c34d8c05060ed3101b8686d52df2d2a3a",
+15226
+],
+"__pycache__/ocena.cpython-312.pyc": [
+"3ab28f4caab8530b6a15f4633f648f300d53de4c095f26d2e7ef52c074cbc17e",
+2818
+],
+"__pycache__/panele.cpython-312.pyc": [
+"1b9e8af0c727e2787c2d5129bf4853a43a1b8454d3827d10a30bd24e306df126",
+197527
+],
+"__pycache__/przycisk.cpython-312.pyc": [
+"fa4cd87ebc6b18bd26d2c9968f586fc08181c606b4621f8b7b2b545c060c0c18",
+7995
+],
+"__pycache__/radar.cpython-312.pyc": [
+"de2f2ebd5cd183af069d7aa9d060b99653441862b8ea2a5376acafa5b8357a70",
+35518
+],
+"__pycache__/silnik.cpython-312.pyc": [
+"7329220895586065fd530b527b7516f003dd19dde33c44be9dd5a7da0bb7f5b2",
+224313
+],
+"__pycache__/spotter.cpython-312.pyc": [
+"5fe5aef0b8b449dfc3a1d92b0fb982469bb87b124e8b9251a3971d14696537c4",
+25549
+],
+"__pycache__/styl.cpython-312.pyc": [
+"ef061b15b1c5434f3e9158d5cff593f68247f28296fbeadd78f4585d0ebff50a",
+4858
+],
+"__pycache__/tor.cpython-312.pyc": [
+"963bf93f981ba1316b9666fe34a9d5a2012082e2760df464c941c609bfac92c1",
+10595
+],
+"__pycache__/trener.cpython-312.pyc": [
+"6c334337ccb75ed798e80408021d1b2efb2884c902ddcb9e57e3381294422def",
+53607
+],
+"ai.py": [
+"667358304287c1b023b2fceb93d25fc4d983283e61aacce17f73ce55d7e32726",
+14690
+],
+"aktualizacja.py": [
+"9e30b19250a1c2927b01fa2fbc40d2662ded475e87665b5078696e84126fe370",
+7522
+],
+"boks.py": [
+"17be152f775eec8902e5d7b91955d6117eeb7ad0042c229bb966baf4ee4c6552",
+20423
+],
+"czytaj.py": [
+"a95a9aa228c13f59624952969effe6b9779d58bbd2e27ca8b210d49086183d52",
+5127
+],
+"demo.py": [
+"620c95d5bf4ab47be7e4d9a5906f0acd3a4a68ab3c1facef1f8d57c1800895b4",
+9966
+],
+"druzyna.py": [
+"2ea1fc93d67e4d63b6417cfbd91f3b07629cae7afacb816b43d81fc3b72a50a3",
+7763
+],
+"gadka.py": [
+"9a0decf70d9d0ce61e7cb455ad2ab2a4d8ad10ab666e7f77669483d30b683c8d",
+11833
+],
+"glos.py": [
+"740c7e5df9328461f153e0a82826a8cde1356c594d699b496a2e9dcbb394549d",
+24188
+],
+"info.py": [
+"ae66431a0b14f90c4569aec36fa0e1ed507abed509f779d969b69dcf4801fff8",
+5045
+],
+"inzynier.py": [
+"96a2d89a86848eb269a29c884416e950f69b99ee6c6b12b123390e3713769e68",
+121270
+],
+"komendy.py": [
+"88c60a9bd55d22cbeae98d0ead7268ce15562905c3152a7225239dc4822638da",
+13912
+],
+"kontrola.py": [
+"37d7bb3611c0bb045f95ccc8d8a3d81524c023b6a7eda29c7c0aef314105d04a",
+18047
+],
+"mapa.py": [
+"b29c6da13f719440ccbcfd0e8aa881de5204973550d819cedc384cbba0bc5cf4",
+5321
+],
+"mapy.zip": [
+"fa58def90b3ff06fd0ca871245930f4aeca9b8d5a7a005bb18845e6b3ae6db3e",
+1313590
+],
+"numery.py": [
+"7e8bc8fe17755c31920d4ada5039ddde321d1f769f0cb5540a9b40c108288414",
+6557
+],
+"ocena.py": [
+"836a222d3de24774ed5c78cbe904be49f01153dfb1df6d64c025d3f20ffae227",
+1716
+],
+"panele.py": [
+"11b0da5b427cbb3fc1687224053d499dcb831a7ba0f5d5aa477a415718a7640e",
+107877
+],
+"przycisk.py": [
+"f1e6943d343b1a5631f63540496a1e2aa77542649a4ebce6ceb613cdb8211f20",
+4069
+],
+"radar.py": [
+"97acead822fd91025f53d8d5c7ff3671ea0c0d2e60ceb2187b71567d0ed6afcb",
+19013
+],
+"silnik.py": [
+"e092ea57a5e3bed53c58612952f5f684227e296a9499b23014c20c51277c9c87",
+118527
+],
+"spotter.py": [
+"7f8a9991e794b47e004abc165909a5ffa107dc3beaefb4f6788853c3468ca6ff",
+13063
+],
+"styl.py": [
+"19ad1438d3c01a5658b612fb61e43dca21d03ae05a6f1343156547831722c30d",
+3314
+],
+"tor.py": [
+"002fa200225a765a8ca4e4914b04fa11e2b570aca1f2e14b92142ab648b98a58",
+6834
+],
+"tory.json": [
+"3b7c5b6e7ba9ca94bcdbdde779845473b93787c6eb128876a54fb652c3b8d3a1",
+31797
+],
+"trener.py": [
+"8b2ccc82c40501cca8beaf6ee5e364ed665e2bd1b1e121eba556d320bccd9809",
+28455
+],
+"wymowa.json": [
+"6aa452aa721dbd7c1ad32d4cff9e060f74e7bc48d0573ad7aac399287a3487ec",
+10485
+]
+}
+}

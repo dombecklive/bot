@@ -1,0 +1,567 @@
+"""Mikrofon i rozpoznawanie mowy (Vosk, offline) oraz głos neuronowy (offline)."""
+import json
+import math
+import os
+import queue
+import re
+import shutil
+import tarfile
+import threading
+import time
+import zipfile
+from array import array
+from collections import deque
+
+import komendy
+
+DANE = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "iRacing Inzynier")
+os.makedirs(DANE, exist_ok=True)
+
+
+def folder_modeli():
+    """Duże pliki mowy leżą przy programie, na dysku wybranym przy instalacji. Pobrane wcześniej
+    do folderu ustawień zostają tam, żeby nie ściągać ich drugi raz."""
+    if os.path.isdir(os.path.join(DANE, "parakeet")) or os.path.isdir(os.path.join(DANE, "vosk-model-small-pl-0.22")):
+        return DANE
+    f = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "modele")
+    try:
+        os.makedirs(f, exist_ok=True)
+        p = os.path.join(f, "test.tmp")
+        with open(p, "w"):
+            pass
+        os.remove(p)
+        return f
+    except OSError:
+        return DANE
+
+
+MODELE = folder_modeli()
+NAZWA = "vosk-model-small-pl-0.22"
+MODEL = os.path.join(MODELE, NAZWA)
+URL = f"https://alphacephei.com/vosk/models/{NAZWA}.zip"
+
+
+def pobierz_model(postep):
+    if os.path.isdir(MODEL):
+        return
+    import requests
+    z, tmp = MODEL + ".zip", MODEL + "_tmp"
+    with requests.get(URL, stream=True, timeout=30) as r, open(z, "wb") as f:
+        r.raise_for_status()
+        ile, razem = 0, int(r.headers.get("Content-Length") or 0)
+        for b in r.iter_content(1 << 16):
+            f.write(b)
+            ile += len(b)
+            postep("pobieram", ile / razem if razem else 0)
+    shutil.rmtree(tmp, ignore_errors=True)
+    with zipfile.ZipFile(z) as a:
+        a.extractall(tmp)
+    os.rename(os.path.join(tmp, NAZWA), MODEL)
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.remove(z)
+
+
+# Dokładne rozpoznawanie dowolnych zdań po polsku (Parakeet), też offline
+NAZWA2 = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"
+MODEL2 = os.path.join(MODELE, "parakeet")
+URL2 = f"https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/{NAZWA2}.tar.bz2"
+PLIKI2 = ("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt")
+
+
+class _Licznik:
+    """Strumień pobierania, który przy okazji liczy postęp."""
+
+    def __init__(self, r, postep):
+        self.r, self.ile, self.razem = r.raw, 0, int(r.headers.get("Content-Length") or 0)
+        self.postep = postep
+
+    def read(self, n=-1):
+        b = self.r.read(n)
+        self.ile += len(b)
+        self.postep("pobieram2", self.ile / self.razem if self.razem else 0)
+        return b
+
+
+def pobierz_dokladny(postep):
+    if os.path.isdir(MODEL2):
+        return
+    import requests
+    tmp = MODEL2 + "_tmp"
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp)
+    with requests.get(URL2, stream=True, timeout=30) as r:
+        r.raise_for_status()
+        with tarfile.open(fileobj=_Licznik(r, postep), mode="r|bz2") as a:  # rozpakowuje w trakcie pobierania
+            for m in a:
+                n = os.path.basename(m.name)
+                if m.isfile() and n in PLIKI2:
+                    with open(os.path.join(tmp, n), "wb") as f:
+                        shutil.copyfileobj(a.extractfile(m), f, 1 << 20)
+    if len(os.listdir(tmp)) != len(PLIKI2):
+        raise OSError("niepełny model mowy")
+    os.rename(tmp, MODEL2)
+
+
+def mikrofony():
+    """Wejścia z domyślnego API (MME), które samo przelicza częstotliwość do 16 kHz."""
+    try:
+        import sounddevice as sd
+        return [d["name"] for d in sd.query_devices()
+                if d["max_input_channels"] > 0 and d["hostapi"] == sd.default.hostapi]
+    except Exception:
+        return []
+
+
+class Sluch:
+    """Słucha, gdy trzymasz przycisk, albo ciągle (reaguje wtedy na słowo 'inżynier')."""
+
+    def __init__(self, na_tekst, na_model, ust):
+        self.na_tekst, self.na_model, self.ust = na_tekst, na_model, ust
+        self.dzw = queue.Queue()
+        self.ptt, self.poziom, self.rec, self.strumien = False, 0.0, None, None
+        self.dokl = None
+
+    def start(self):
+        self.wczytaj()
+        threading.Thread(target=self.petla, daemon=True).start()
+
+    def wczytaj(self):
+        threading.Thread(target=self._wczytaj, daemon=True).start()
+
+    def _wczytaj(self):
+        # Prosty model jest potrzebny tylko do słowa "inżynier" albo gdy dokładnego nie ma. Inaczej zajmowałby pamięć na darmo
+        if self.ust["ciagle"] or not self.ust["dokladny"] or not os.path.isdir(MODEL2):
+            self.wczytaj_prosty()
+        self.wczytaj_dokladny()
+
+    def wczytaj_prosty(self):
+        if self.rec is not None:
+            return
+        try:
+            pobierz_model(self.na_model)
+            self.na_model("wczytuje", 1)
+            import vosk
+            vosk.SetLogLevel(-1)
+            self.rec = vosk.KaldiRecognizer(vosk.Model(MODEL), 16000,
+                                            json.dumps(komendy.gramatyka(), ensure_ascii=False))
+            self.na_model("gotowy", 1)
+        except Exception as e:
+            print("model:", repr(e), flush=True)
+            self.na_model("blad", 0)
+
+    def wczytaj_dokladny(self):
+        """Do czasu wczytania działa prostszy model, więc można już mówić."""
+        if not self.ust["dokladny"]:
+            self.wczytaj_prosty()
+            self.dokl = None
+            return
+        if self.dokl is not None:
+            return
+        try:
+            pobierz_dokladny(self.na_model)
+            import sherpa_onnx as s
+            p = [os.path.join(MODEL2, n) for n in PLIKI2]
+            self.dokl = s.OfflineRecognizer.from_transducer(
+                encoder=p[0], decoder=p[1], joiner=p[2], tokens=p[3], model_type="nemo_transducer",
+                num_threads=max(2, min(4, (os.cpu_count() or 4) // 4)))
+            self.zapisz_dokladnie(bytes(32000))  # rozgrzewka, pierwsza komenda będzie szybsza
+            self.na_model("gotowy", 2)
+            if not self.ust["ciagle"]:
+                self.rec = None
+        except Exception as e:
+            print("model 2:", repr(e), flush=True)
+            self.wczytaj_prosty()
+            self.na_model("blad2", 0)
+
+    def zapisz_dokladnie(self, b):
+        st = self.dokl.create_stream()
+        st.accept_waveform(16000, [v / 32768 for v in array("h", b)])
+        self.dokl.decode_stream(st)
+        return st.result.text.strip()
+
+    def otworz_mikrofon(self):
+        """Zwraca True, gdy mikrofon działa."""
+        try:
+            import sounddevice as sd
+            if self.strumien:
+                self.strumien.close()
+                self.strumien = None
+            nazwa, dev = self.ust["mikrofon"], None
+            if nazwa:
+                dev = next((i for i, d in enumerate(sd.query_devices()) if d["name"] == nazwa
+                            and d["max_input_channels"] > 0 and d["hostapi"] == sd.default.hostapi), None)
+            self.strumien = sd.RawInputStream(samplerate=16000, blocksize=1600, device=dev, channels=1,
+                                              dtype="int16", callback=lambda d, *_: self.dzw.put(bytes(d)))
+            self.strumien.start()
+            return True
+        except Exception as e:
+            print("mikrofon:", repr(e), flush=True)
+            return False
+
+    def petla(self):
+        wstep, mowi, ogon, czesci, nagr = deque(maxlen=3), False, 0, [], []
+        while True:
+            try:
+                b = self.dzw.get(timeout=0.5)
+            except queue.Empty:
+                self.poziom = 0.0
+                continue
+            a = array("h", b)
+            self.poziom = max(max(a), -min(a)) / 32768
+            rec, dokl = self.rec, self.dokl
+            if rec is None and dokl is None:
+                continue
+            if self.ptt and not mowi:
+                if rec:
+                    rec.Reset()
+                mowi, czesci, nagr = True, [], []
+                for x in wstep:  # 0,3 s sprzed wciśnięcia, żeby nie uciąć pierwszego słowa
+                    nagr.append(x)
+                    if rec:
+                        rec.AcceptWaveform(x)
+                wstep.clear()
+            if mowi:
+                nagr.append(b)
+                # Pauza w środku zdania kończy fragment, więc zbieramy wszystkie
+                if rec and rec.AcceptWaveform(b):
+                    czesci.append(json.loads(rec.Result())["text"])
+                ogon = 3 if self.ptt else ogon - 1
+                if ogon <= 0:
+                    mowi = False
+                    if rec:
+                        czesci.append(json.loads(rec.FinalResult())["text"])
+                    self.oddaj(" ".join(czesci), nagr)
+            elif self.ust["ciagle"] and rec:
+                nagr = (nagr + [b])[-120:]  # najwyżej 12 s
+                if rec.AcceptWaveform(b):
+                    t = json.loads(rec.Result())["text"].replace("[unk]", "")
+                    if "inżynier" in t:
+                        self.oddaj(t.split("inżynier", 1)[1], nagr, True)
+                    nagr = []
+            else:
+                wstep.append(b)
+
+    def oddaj(self, prosty, nagr, ciagle=False):
+        """Wybiera dokładny zapis, a gdy go nie ma, prosty."""
+        t = " ".join(prosty.replace("[unk]", "").split())
+        if self.dokl is not None and nagr:
+            try:
+                d = self.zapisz_dokladnie(b"".join(nagr[-300:]))
+                if ciagle:  # zostaje tylko to, co padło po słowie "inżynier"
+                    d = re.split(r"(?i)in[żz]ynier\w*[,.!]?\s*", d, maxsplit=1)[-1]
+                t = d or t
+            except Exception as e:
+                print("model 2:", repr(e), flush=True)
+        self.na_tekst(t)
+
+
+GLOSY = {"mc_speech": "Marek", "darkman": "Adam", "gosia": "Wiola"}
+# Nowsze, wyraźniejsze głosy: jeden wspólny model (Supertonic 3, Supertone, licencja MIT), w nazwie numer mówcy
+NOWE = {"nowe8": "Michał", "nowe6": "Tomek", "nowe9": "Wojtek", "nowe5": "Bartek", "nowe1": "Ania", "nowe2": "Ola", "nowe3": "Magda"}
+# Tempo zwykłej rozmowy. Wolniej mówione zdania brzmią jak cedzone litera po literze
+TEMPO = {"mc_speech": 1.0, "darkman": 1.2, "gosia": 1.18}
+KAT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "glosy")
+if os.path.exists(os.path.join(KAT, "nowe", "vocoder.int8.onnx")):
+    GLOSY = {**NOWE, **GLOSY}
+# Te komunikaty muszą paść natychmiast, więc dźwięk jest gotowy z góry. Kolejność: od najważniejszych
+LICZBY = ["Pięć.", "Cztery.", "Trzy.", "Dwa.", "Jeden.", "Sześć.", "Siedem.", "Osiem.", "Dziewięć.", "Dziesięć."]
+SPOTTER = ["Czysto.", "Auto z lewej.", "Auto z prawej.", "Z lewej, dwa w rzędzie.", "Z prawej, dwa w rzędzie.",
+           "Trzy w rzędzie, jesteś w środku.", "Trzy w rzędzie, dwa z lewej.", "Trzy w rzędzie, dwa z prawej.",
+           "Cztery w rzędzie!", "Pięć w rzędzie!", "Żółta flaga, uważaj.", "Stój!", "Jazda!"] + LICZBY + [
+           "Nadal z lewej.", "Nadal z prawej.", "Nadal w środku.", "Przed tobą dwa w rzędzie.",
+           "Przed tobą trzy w rzędzie.", "Paliwo gotowe.", "Opony gotowe.",
+           "Z lewej, two wide.", "Z prawej, two wide.", "Three wide, jesteś w środku.", "Three wide, dwa z lewej.",
+           "Three wide, dwa z prawej.", "Four wide!", "Five wide!", "Przed tobą two wide.", "Przed tobą three wide.",
+           "Za szybko, zwolnij!", "Za daleko, cofnij.", "Za krótko, podjedź do przodu.", "Auta z obu stron.", "Dwa auta z lewej.", "Dwa auta z prawej."]
+
+
+# Spotter dobiera słowa sam, ale te zdania padają w ruchu i też muszą być gotowe
+SPOTTER += ["Czysto z lewej.", "Czysto z prawej.", "Czysto z lewej, auto z prawej.", "Czysto z prawej, auto z lewej.", "Zostało jedno z lewej.",
+            "Zostało jedno z prawej.", "Zielona, zielona, zielona!", "Zielona, można jechać.", "Wypadek tuż przed tobą!", "Auto poza torem tuż przed tobą!"] + [
+            f"{x} przed tobą, {n}00 metrów." for x in ("Wypadek", "Auto poza torem") for n in range(2, 8)]
+GOTOWE = set(SPOTTER)
+
+
+class Sp(str):
+    """Zdanie, które mówi spotter, a nie inżynier."""
+
+
+def kobieta(glos):
+    return glos in ("gosia", "nowe1", "nowe2", "nowe3")
+
+
+def glosniki():
+    try:
+        import sounddevice as sd
+        return [d["name"] for d in sd.query_devices()
+                if d["max_output_channels"] > 0 and d["hostapi"] == sd.default.hostapi]
+    except Exception:
+        return []
+
+
+class Mowa:
+    """Naturalny głos neuronowy (offline). Pilne komunikaty wyprzedzają i przerywają zwykłe."""
+
+    def __init__(self, na_glos, ust):
+        self.q, self.na_glos, self.ust = queue.PriorityQueue(), na_glos, ust
+        self.przerwij = threading.Event()
+        self.bufor, self.blok = None, threading.Lock()
+        self.strumien, self.wyj = None, None
+        self.tts, self.jaki, self.gotowe, self.modele = None, None, {}, {}
+        self.nagr = (None, {})
+
+    def start(self):
+        threading.Thread(target=self.petla, daemon=True).start()
+
+    def mow(self, t, pilne=False):
+        if pilne:
+            self.przerwij.set()
+        self.q.put((0 if pilne else 1, time.monotonic(), t))
+
+    def stop(self):
+        while not self.q.empty():
+            try:
+                self.q.get_nowait()
+            except queue.Empty:
+                break
+        self.przerwij.set()
+
+    # --- synteza ---------------------------------------------------------
+    def czyj(self, t):
+        """(głos, czy mówi spotter). Spotter ma własny głos, żeby od razu było wiadomo, kto się odzywa."""
+        sp = isinstance(t, Sp) or t in GOTOWE
+        g = self.ust.get("sp_glos", "darkman") if sp else ""
+        return (g if g in GLOSY else self.ust["glos"] if self.ust["glos"] in GLOSY else "mc_speech"), sp
+
+    def wczytaj(self, g=None):
+        g = g or self.czyj("")[0]
+        m = self.model(g)
+        if m not in self.modele:
+            import sherpa_onnx as s
+            d = os.path.join(KAT, m)
+            if m == "nowe":
+                p = [os.path.join(d, x) for x in ("duration_predictor.int8.onnx", "text_encoder.int8.onnx", "vector_estimator.int8.onnx",
+                                                  "vocoder.int8.onnx", "tts.json", "unicode_indexer.bin", "voice.bin")]
+                k = s.OfflineTtsModelConfig(supertonic=s.OfflineTtsSupertonicModelConfig(*p), num_threads=max(2, min(4, (os.cpu_count() or 4) // 3)))
+            else:
+                k = s.OfflineTtsModelConfig(vits=s.OfflineTtsVitsModelConfig(
+                    model=os.path.join(d, "glos.onnx"), tokens=os.path.join(d, "tokens.txt"), data_dir=os.path.join(KAT, "espeak-ng-data"),
+                    noise_scale=.6, noise_scale_w=.7), num_threads=2)
+            self.modele[m] = s.OfflineTts(s.OfflineTtsConfig(model=k))
+        self.tts, self.jaki, self.hz = self.modele[m], g, self.modele[m].sample_rate
+
+    @staticmethod
+    def model(g):
+        return "nowe" if g in NOWE else g
+
+    def nagrane(self, g):
+        """Krótkie komunikaty spottera nagrane nowym głosem z góry i sprawdzone, bo pojedyncze słowa czasem mu nie wychodzą."""
+        if self.nagr[0] != g:
+            w = {}
+            try:
+                with open(os.path.join(KAT, "nowe", g + ".json"), encoding="utf-8") as f:
+                    spis = json.load(f)
+                with open(os.path.join(KAT, "nowe", g + ".pcm"), "rb") as f:
+                    a = array("h", f.read())
+                for t, (od, ile) in spis.items():
+                    w[t] = array("f", [v / 32768 for v in a[od:od + ile]])
+            except (OSError, ValueError) as e:
+                print("nagrane:", repr(e), flush=True)
+            self.nagr = (g, w)
+        return self.nagr[1]
+
+    def powiedz(self, t, g, tempo, dokladnie):
+        """Próbki dźwięku. Zdania przygotowane na zapas liczymy dokładniej, bo mają na to czas."""
+        if g not in NOWE:
+            return self.tts.generate(t, sid=0, speed=TEMPO[g] * tempo).samples
+        import sherpa_onnx as s
+        k = s.GenerationConfig()
+        k.sid, k.speed, k.num_steps, k.extra = int(g[4:]), 1.2 * tempo, 10 if dokladnie else 7, {"lang": "pl"}
+        return self.tts.generate(t, k).samples
+
+    def porzadek(self):
+        """Nieużywany głos nie zajmuje pamięci."""
+        uz = {self.czyj("")[0], self.czyj("Czysto.")[0]}
+        for g in set(self.modele) - {self.model(g) for g in uz}:
+            del self.modele[g]
+        self.gotowe = {k: x for k, x in self.gotowe.items() if k[2] in uz}
+
+    @staticmethod
+    def kawalki(t):
+        """Dzieli na części do kolejnego mówienia. Krótkie zdania zostają razem, bo wtedy
+        intonacja jest naturalna, a pierwsza część jest krótka, żeby odpowiedź padła szybko."""
+        w = []
+        for z in re.split(r"(?<=[.!?])\s+", t.strip()):
+            if w and (len(w[-1]) < 20 or len(w) > 1 and len(w[-1]) + len(z) < 110):
+                w[-1] += " " + z
+            elif z:
+                w.append(z)
+        return w
+
+    def zmiekcz(self, x):
+        """Tłumi syk: gdy w głosce dominują wysokie tony (ś, ć, sz, cz), przycisza tylko je."""
+        w = 2 * math.pi * 1700 / self.hz
+        c, al = math.cos(w), math.sin(w) / math.sqrt(2)
+        b0, b1 = (1 + c) / 2 / (1 + al), -(1 + c) / (1 + al)
+        a1, a2 = -2 * c / (1 + al), (1 - al) / (1 + al)
+        z1 = z2 = 0.0
+        g, ile = 1.0, int(self.hz * .005)
+        y = []
+        for i in range(0, len(x), ile):
+            r, h = x[i:i + ile], []
+            for v in r:
+                o = b0 * v + z1
+                z1 = b1 * v - a1 * o + z2
+                z2 = b0 * v - a2 * o
+                h.append(o)
+            eh, ex = sum(v * v for v in h), sum(v * v for v in r) + 1e-9
+            cel = .4 if eh > .55 * ex else 1.0
+            for v, o in zip(r, h):
+                g += (cel - g) * .02
+                y.append(v - (1 - g) * o)
+        return y
+
+    def przytnij(self, x):
+        """Ucina ciszę z obu stron, żeby odliczanie i spotter odzywały się od razu."""
+        prog = .05 * max(max(x), -min(x))
+        a = next((i for i, v in enumerate(x) if abs(v) > prog), 0)
+        b = len(x) - next((i for i, v in enumerate(reversed(x)) if abs(v) > .3 * prog), 0)  # ciche "ść" ma zostać
+        x = list(x[max(0, a - int(.015 * self.hz)):b + int(.02 * self.hz)])
+        n = min(int(.005 * self.hz), len(x) // 2)
+        for i in range(n):  # łagodne brzegi, bez trzasku
+            x[i] *= i / n
+            x[-1 - i] *= i / n
+        return x
+
+    def utnij(self):
+        """Przerywa dźwięk w 5 ms zamiast z trzaskiem."""
+        with self.blok:
+            if self.bufor is not None:
+                a = array("f", bytes(self.bufor[:4 * int(.005 * self.hz)]))
+                self.bufor = memoryview(array("f", [v * (1 - i / len(a)) for i, v in enumerate(a)]).tobytes()) if a else None
+
+    def dzwiek(self, zdanie):
+        import czytaj
+        g, sp = self.czyj(zdanie)
+        radio = sp and bool(self.ust.get("sp_radio"))
+        k = (str(zdanie), int(self.ust["tempo"]), g, radio)
+        if k in self.gotowe:
+            self.wczytaj(g)
+            return self.gotowe[k]
+        self.wczytaj(g)
+        if g in NOWE and zdanie in GOTOWE and not radio and (x := self.nagrane(g).get(str(zdanie))):
+            self.gotowe[k] = x
+            return x
+        # Spotter mówi trochę szybciej niż inżynier, bo jego zdania muszą zmieścić się między zakrętami
+        x = self.nagrane(g).get(str(zdanie)) if g in NOWE else None
+        for _ in range(0 if x else 3):
+            x = self.powiedz(czytaj.czytaj(str(zdanie)), g, (1 + .05 * int(self.ust["tempo"])) * (1.08 if sp and g not in NOWE else 1), zdanie in GOTOWE)
+            if len(x) > .035 * self.hz * len(zdanie):  # nowe głosy potrafią zgubić krótkie zdanie: wtedy jeszcze raz
+                break
+        if not x:
+            return array("f")
+        if g not in NOWE:  # nowe głosy nie syczą
+            x = self.zmiekcz(x)
+        if sp:
+            x = self.przytnij(x)
+        if radio:
+            x = self.radio(x)
+        m = .85 / (max(max(x), -min(x)) + 1e-6)
+        x = array("f", [v * m for v in x])
+        if zdanie in GOTOWE:
+            self.gotowe[k] = x
+        return x
+
+    def radio(self, x):
+        """Pasmo krótkofalówki i lekkie przesterowanie. Bez szumu i trzasków."""
+        m = max(max(x), -min(x)) + 1e-6
+        x = [math.tanh(2.2 * v / m) for v in x]
+        for f, gora in ((380, True), (380, True), (3000, False), (3000, False)):
+            w = 2 * math.pi * f / self.hz
+            c, al = math.cos(w), math.sin(w) / math.sqrt(2)
+            b0 = (1 + c if gora else 1 - c) / 2 / (1 + al)
+            b1, a1, a2 = (-2 if gora else 2) * b0, -2 * c / (1 + al), (1 - al) / (1 + al)
+            z1 = z2 = 0.0
+            for i, v in enumerate(x):
+                o = b0 * v + z1
+                z1 = b1 * v - a1 * o + z2
+                z2 = b0 * v - a2 * o
+                x[i] = o
+        return x
+
+    # --- odtwarzanie -------------------------------------------------------
+    def otworz(self):
+        import sounddevice as sd
+        if self.strumien is not None and self.strumien.active and self.wyj == (self.ust["wyjscie"], self.hz):
+            return
+        if self.strumien is not None:
+            self.strumien.close()
+            self.strumien = None
+        nazwa = self.ust["wyjscie"]
+        dev = next((i for i, d in enumerate(sd.query_devices()) if d["name"] == nazwa and d["max_output_channels"] > 0
+                    and d["hostapi"] == sd.default.hostapi), None) if nazwa else None
+
+        def daj(out, n, *_):
+            n *= 4  # bajty: jedna próbka float32
+            with self.blok:
+                b = self.bufor or b""
+                k = min(n, len(b))
+                out[:k] = b[:k]
+                self.bufor = b[k:] or None
+            out[k:] = bytes(n - k)
+        self.strumien = sd.RawOutputStream(samplerate=self.hz, device=dev, channels=1, dtype="float32",
+                                           latency="low", callback=daj)
+        self.strumien.start()
+        self.wyj = (nazwa, self.hz)
+
+    def graj(self, x):
+        g = self.ust["glosnosc"] / 100
+        b = memoryview((x if g == 1 else array("f", [v * g for v in x])).tobytes())
+        with self.blok:
+            self.bufor = b if self.bufor is None else memoryview(bytes(self.bufor) + bytes(b))
+
+    def przygotuj(self):
+        # Wersja językowa, której nie wybrano, na końcu
+        ang = self.ust.get("sp_slowa") == "en"
+        for z in sorted(SPOTTER, key=lambda z: ("w rzędzie" in z) if ang else ("wide" in z)):
+            if not self.q.empty():
+                return
+            self.dzwiek(z)
+
+    def petla(self):
+        try:
+            self.wczytaj()
+            self.na_glos(True)
+        except Exception as e:
+            print("głos:", repr(e), flush=True)
+            self.na_glos(False)
+            return
+        while True:
+            try:
+                co, kiedy, t = self.q.get(timeout=1)
+            except queue.Empty:
+                try:
+                    self.porzadek()
+                    self.przygotuj()
+                except Exception as e:
+                    print("głos:", repr(e), flush=True)
+                continue
+            # Spóźniony komunikat spottera jest gorszy niż żaden
+            if co == 0 and time.monotonic() - kiedy > (.5 if t in LICZBY else 1.5):
+                continue
+            self.przerwij.clear()
+            try:
+                # Zdanie po zdaniu: pierwsze słychać, zanim powstaną następne
+                for z in self.kawalki(t):
+                    x = self.dzwiek(Sp(z) if isinstance(t, Sp) else z)
+                    self.otworz()
+                    if self.przerwij.is_set():
+                        break
+                    self.graj(x)
+                while self.bufor is not None and self.strumien.active and not self.przerwij.wait(.03):
+                    pass
+            except Exception as e:
+                print("głos:", repr(e), flush=True)
+                self.strumien = None
+            if self.przerwij.is_set() and self.strumien is not None:
+                self.utnij()

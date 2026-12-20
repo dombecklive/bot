@@ -1,0 +1,54 @@
+"""Mówienie po ludzku: suche komunikaty zamienione na zwykłe zdania. Liczby i sens bez zmian.
+Pilne komunikaty spottera nie przechodzą przez ten plik."""
+import random
+import re
+
+# Zawsze: układ zdania jak w rozmowie
+ZDANIA = [(re.compile(w), z) for w, z in [
+    (r"Z przodu (\S+), (\S+) sekundy\.", r"\1 jest \2 sekundy przed tobą."),
+    (r"Z tyłu (\S+), (\S+) sekundy\.", r"\1 jest \2 sekundy za tobą."),
+    (r"Z (przodu|tyłu) (\S+), (opony mają|zjazd|może|jest|powinien|jeszcze)", r"\2 z \1, \3"),
+    (r"Lider (\S+), (\S+) sekundy\.", r"Do lidera, to \1, masz \2 sekundy."),
+    (r"Do końca: ", "Zostało "),
+    (r"Stint: ", "Jedziesz już "),
+    (r"Paliwo (\S+ litra)\. Zużycie (\S+) na okrążenie", r"Masz \1 paliwa. Spalasz \2 na okrążenie"),
+    (r"Średnie spalanie (\S+) litra na okrążenie, ostatnie", r"Średnio spalasz \1 na okrążenie, ostatnio"),
+    (r"Punkty incydentów: (\d+), limit (\d+)\.", r"Incydentów masz \1, limit to \2."),
+    (r"Teraz do mety brakuje", "Do mety brakuje"),
+]]
+# Początek wypowiedzi: kilka wersji, żeby nie brzmiało jak automat. (wspólne, tylko kobiety, tylko mężczyźni)
+POCZATKI = [(re.compile(w), z) for w, z in [
+    (r"^Nie zrozumiałem\. Powtórz\.", (["Powtórz, proszę.", "Jeszcze raz?"], ["Nie dosłyszałam, powtórz."], ["Nie dosłyszałem, powtórz."])),
+    (r"^Nic jeszcze nie mówiłem\.", ([], ["Jeszcze nic nie mówiłam."], ["Jeszcze nic nie mówiłem."])),
+    (r"^Jesteś na pozycji (\d+)\.", ([r"Jesteś na pozycji \1.", r"Dobra, jesteś na pozycji \1."], [r"Ładnie, jesteś na pozycji \1."], [])),
+    (r"^(\S+) w zasięgu, (\S+) sekundy\.", ([r"\1 jest tuż przed tobą, \2 sekundy."], [], [])),
+    (r"^Ostatnie okrążenie\.$", (["Ostatnie okrążenie. Spokojnie, dowieź to."], ["Ostatnie okrążenie. Czekam na mecie."], [])),
+    (r"^Paliwo na jedno okrążenie, zjeżdżaj\.", (["Masz paliwo na jedno okrążenie. Zjeżdżaj."], [], [])),
+    (r"^Paliwa zostało na około", (["Paliwa masz jeszcze na około"], [], [])),
+    (r"^iRacing nie przyjął tej zmiany\.", (["Nie przeszło, gra tego nie przyjęła."], [], [])),
+    (r"^Dobrze, odzywam się tylko na pytanie\.", (["Dobra, już nie przeszkadzam."], [], [])),
+    (r"^Znowu będę informować\.", (["Dobra, będę mówić."], [], [])),
+    (r"^Ty prowadzisz\.", (["Prowadzisz."], ["Prowadzisz, pięknie."], ["Prowadzisz, tak trzymaj."])),
+]]
+PRZYJETE = ["Jasne.", "Dobra.", "Zrobione.", "Mam to."]
+
+
+def potwierdzenie(m, los):
+    """'Przyjąłem. W pit stopie: tankowanie 44 litry, wszystkie opony.' -> 'Jasne. 44 litry i wszystkie opony.'"""
+    cz = m[1].replace("tankowanie ", "").replace("opony: ", "").split(", ")
+    t = cz[0] if len(cz) == 1 else ", ".join(cz[:-1]) + " i " + cz[-1]
+    return f"{los.choice(PRZYJETE)} {t[0].upper() + t[1:]}."
+
+
+def ustyluj(t, kobieta, los=random):
+    t = re.sub(r"^Przyjąłem\. W pit stopie: (.*)\.$", lambda m: potwierdzenie(m, los), t)
+    t = re.sub(r"^Przyjąłem\.", lambda m: los.choice(PRZYJETE), t)
+    for w, z in ZDANIA:
+        t = w.sub(z, t)
+    for w, (wsp, k, m) in POCZATKI:
+        if w.search(t):
+            return w.sub(los.choice(wsp + (k if kobieta else m)), t, count=1)
+    return t
+
+
+PROBKA = "Cześć, tu twój inżynier. Dobrze mnie słychać? To jedziemy, resztą zajmę się ja."
