@@ -1,0 +1,537 @@
+"""Race Control: lista zdarzeń na torze, skok powtórki do zdarzenia i pozycje aut na mapę bez opóźnień."""
+import copy
+import threading
+import time
+import traceback
+from collections import deque
+
+import irsdk
+from PySide6.QtCore import QObject, Signal
+
+import radar
+
+F = irsdk.Flags
+# rodzaj -> (opis, ważność, ikona z panele.ikona albo "")
+RODZAJE = {"poza": ('Off track', 1, ""), "inc": ('Incident points', 0, ""), "zwin": ("Slowdown", 2, "zwin"),
+           "czarna": ('Black flag', 3, "czarna"), "naprawa": ('Meatball, must pit for repairs', 4, "naprawa"),
+           "kontakt": ('Car contact', 5, "kontakt"), "dotyk": ('Light contact', 3, "kontakt"), "wypadek": ('Solo incident', 5, "wypadek"),
+           "zjechal": ('Pulled over and stopped', 4, "postoj"), "wolno": ('Running very slowly', 4, "postoj"), "za": ('Held up by a wreck', 4, "postoj"),
+           "stoi": ('Stopped on track', 5, "wypadek"), "dsq": ('Disqualified', 6, "dsq"),
+           "zolta": ('Yellow flag', 5, "wypadek")}
+POSTOJ = ("kontakt", "dotyk", "wypadek", "zjechal", "wolno", "za", "stoi", "poza", "inc")  # to rozstrzyga ruch auta, nie flaga z gry
+STYK = 6.5  # metry między środkami aut wzdłuż toru: przy tylu mogły się dotknąć
+SCAL = 8  # tyle sekund zdarzenia jednego auta to wciąż ta sama sytuacja
+MAKS = 80
+
+
+class Kontrola:
+    """Zbiera zdarzenia w wątku silnika."""
+
+    def __init__(self, s):
+        self.s = s
+        self.nr, self.uid = 0, None
+        self.zeruj()
+
+    def zeruj(self):
+        """Nowa sesja na serwerze."""
+        self.lista, self.wybrany = [], None
+        self.tempo = {}  # normalne prędkości: przydają się też w następnej części sesji
+        self.skacze = self.kopia = None  # przewijanie w toku; pomiary na żywo odłożone na czas powtórki
+        self.od_nowa()
+
+    def od_nowa(self):
+        """Nowa część tej samej sesji: lista zostaje, bo do zdarzeń nadal można przewinąć."""
+        self.poza, self.flagi, self.inc, self.stoja = {}, {}, {}, set()
+        self.klatki, self.pole, self.kod, self.skoki = deque(maxlen=300), {}, 0, {}
+        self.zolta = self.pct = None
+        self.cofniete, self.cisza = False, 0.0
+
+    def nowa(self, uid):
+        if uid != self.uid:
+            self.uid = uid
+            self.zeruj()
+        else:
+            self.od_nowa()
+
+    def plik(self):
+        return (self.s.g("WeekendInfo") or {}).get("SimMode") == "replay"
+
+    def u(self, k, dom=None):
+        return (self.s.ust.get("panele") or {}).get("kontrola", {}).get(k, dom)
+
+    def za(self):
+        """O ile sekund powtórka jest za transmisją na żywo."""
+        g = self.s.g
+        if self.plik():  # wczytany plik nie ma transmisji na żywo
+            return 0.0
+        n = g("ReplayFrameNumEnd", 0) or 0
+        return n / 60 if n > 90 and (g("IsReplayPlaying") or not g("IsOnTrack")) else 0.0
+
+    def skok(self, t):
+        """Po przewinięciu powtórki dane aut mogą iść za obrazem. Wtedy nie wolno dopisywać starych zdarzeń drugi raz."""
+        p, stare = self.s.g("CarIdxLapDistPct"), self.pct
+        self.pct = list(p) if p else None
+        za = self.za()
+        if not za and self.cofniete:
+            self.cofniete, self.cisza = False, t + 3
+        if p and stare:
+            r = [abs((a - b + .5) % 1 - .5) for a, b in zip(p, stare) if a >= 0 and b >= 0]
+            if r and sum(x > .02 for x in r) > .6 * len(r) and (len(r) > 2 or za):
+                self.cofniete, self.cisza = bool(za), t + 3
+                self.poza, self.stoja, self.pole = {}, set(), {}
+                self.klatki.clear()
+        return self.cofniete or t < self.cisza
+
+    def krok(self, t):
+        g, s = self.s.g, self.s
+        if self.skok(t):
+            return
+        pow_, fl = g("CarIdxTrackSurface") or {}, g("CarIdxSessionFlags") or {}
+        pct = g("CarIdxLapDistPct") or {i: -1 for i in range(64)}
+        wyscig = g("SessionState", 0) == irsdk.SessionState.racing
+        if not self.klatki or t - self.klatki[-1][0] >= .095:
+            self.klatki.append((t, list(pct.values() if isinstance(pct, dict) else pct), list(pow_) if pow_ else [3] * 64))
+            self.ucz(t)
+        self.moj_kontakt(t)
+        for i, d in s.kierowcy().items():
+            p = pow_[i] if pow_ else 3
+            if p < 0:
+                self.poza.pop(i, None)
+                self.stoja.discard(i)
+                continue
+            if p == 0 and wyscig:
+                od = self.poza.setdefault(i, [t, False])
+                if not od[1] and t - od[0] >= .4:
+                    od[1] = True
+                    if self.u("poza", True) and not self.to_samo(i, t):
+                        self.dodaj(i, "poza", od[0])
+            else:
+                self.poza.pop(i, None)
+            if t - s.wyp.get(i, -99) < 1:
+                if i not in self.stoja and not self.wolne_miejsce(i):
+                    self.stoja.add(i)
+                    if not self.to_samo(i, t):
+                        self.stanal(i, t)
+            elif t - s.wyp.get(i, -99) > 1.2:  # ruszył
+                self.stoja.discard(i)
+            f, byl = fl[i] if fl else 0, self.flagi.get(i)
+            for bit, n in ((F.disqualify, "dsq"), (F.repair, "naprawa"), (F.black, "czarna"), (F.furled, "zwin")):
+                if byl is not None and f & bit and not byl & bit:
+                    self.dodaj(i, n, t)
+            self.flagi[i] = f
+            x, byl = int(d.get("CurDriverIncidentCount") or 0), self.inc.get(i)
+            if byl is not None and x > byl:
+                self.punkty(i, x - byl, t)
+            self.inc[i] = x
+        for e in self.lista[-12:]:
+            b = e.get("bad")
+            if b and t >= b["nast"]:
+                self.badaj(e, t)
+        z = bool(g("SessionFlags", 0) & (F.yellow | F.yellow_waving | F.caution | F.caution_waving))
+        if z and self.zolta is False and wyscig:
+            self.dodaj(None, "zolta", t)
+        self.zolta = z
+
+    def ostatnie(self, i, t, ile):
+        return next((e for e in reversed(self.lista) if e["i"] == i and -ile <= t - e["kon"] <= ile), None)
+
+    # --- co się stało: kontakt, wypadek czy spokojny postój ---------------------------
+    # Gra nie podaje punktów ani kontaktów innych kierowców. Zostaje ruch aut: jak szybko auto zgubiło prędkość
+    # w porównaniu z normalnym tempem w tym miejscu i kto był wtedy tuż obok.
+    def ucz(self, t):
+        """Normalna prędkość w każdym z 100 kawałków toru, osobno dla klas."""
+        pct, pow_, kl, al = self.klatki[-1][1], self.klatki[-1][2], self.s.g("CarIdxClass"), self.s.g("CarIdxOnPitRoad")
+        dl = self.s.dlugosc_toru()
+        if not dl:
+            return
+        for i in self.s.kierowcy():
+            x = pct[i]
+            if x < 0 or pow_[i] != 3 or al and al[i]:
+                self.pole.pop(i, None)
+                continue
+            n, st = int(x * 100) % 100, self.pole.get(i)
+            if st and st[0] == n:
+                continue
+            self.pole[i] = (n, t, x)
+            if st and (st[0] + 1) % 100 == n and t > st[1]:
+                v, k = ((x - st[2] + .5) % 1 - .5) * dl / (t - st[1]), (kl[i] if kl else 0, st[0])
+                w = self.tempo.get(k)
+                if w is None or w[0] < 3 and v > w[1]:
+                    self.tempo[k] = [1 if w is None else w[0] + 1, v]
+                elif v > .7 * w[1]:  # kto zwolnił przez żółtą albo kłopoty, nie psuje wzoru
+                    w[0], w[1] = w[0] + 1, w[1] * .85 + v * .15
+
+    def normalna(self, i, x):
+        kl = self.s.g("CarIdxClass")
+        k, n = kl[i] if kl else 0, int(x * 100)
+        # najwolniej z trzech sąsiednich kawałków: na granicy zakrętu prędkość zmienia się skokiem
+        return min((w[1] for d in (-1, 0, 1) if (w := self.tempo.get((k, (n + d) % 100)))), default=None)
+
+    def wolne_miejsce(self, i):
+        """Ciasny nawrót: wszyscy jadą tu tak wolno."""
+        v, dl, p = self.s.tor.predkosc(i), self.s.dlugosc_toru(), self.s.g("CarIdxLapDistPct")
+        n = self.normalna(i, p[i]) if p and p[i] >= 0 else None
+        return bool(n and v is not None and dl and v * dl > max(2.5, .55 * n))
+
+    def przebieg(self, i, od):
+        """[(czas, miejsce, prędkość m/s, nawierzchnia)] auta od podanej chwili."""
+        dl, w, k = self.s.dlugosc_toru() or 4000, [], [q for q in self.klatki if q[0] >= od and q[1][i] >= 0]
+        for a, b in zip(k, k[4:]):
+            if .2 < b[0] - a[0] < 1.5:
+                v = ((b[1][i] - a[1][i] + .5) % 1 - .5) * dl / (b[0] - a[0])
+                if abs(v) > 130:  # reset albo holowanie: to, co było wcześniej, nie ma związku z postojem
+                    w.clear()
+                    self.skoki[i] = b[0]
+                else:
+                    w.append((b[0], b[1][i], v, b[2][i]))
+        return w
+
+    def odstep(self, i, j, a, b):
+        """(najmniejsza odległość wzdłuż toru w metrach, kiedy) między dwoma autami."""
+        dl, w = self.s.dlugosc_toru() or 4000, (999.0, a)
+        for t, p, pow_ in self.klatki:
+            if a <= t <= b and p[i] >= 0 and p[j] >= 0 and pow_[j] in (0, 3):
+                w = min(w, (abs((p[j] - p[i] + .5) % 1 - .5) * dl, t))
+        return w
+
+    def stanal(self, i, t):
+        """Auto stoi albo ledwo jedzie. Ustala, kiedy zaczął się kłopot."""
+        h = self.przebieg(i, t - 28)
+        r = [(q[0], q[2], q[2] / n if (n := self.normalna(i, q[1])) else None) for q in h]
+        m = max((q[1] for q in r), default=0)
+        if m < 12 and t - self.skoki.get(i, -99) < 28:  # przeniesione na start albo odholowane, a nie rozbite
+            return
+        if m < 12:  # nie widzieliśmy, jak zwalniało
+            e = self.dodaj(i, "stoi", t - 2)
+            e["st"] = True
+            return
+        if r[-1][2] is not None and r[-1][2] >= .6:  # ciasny nawrót: wszyscy jadą tu tak wolno
+            self.stoja.discard(i)
+            return
+        # ostatnia chwila normalnej jazdy
+        tz = next((q[0] for q in reversed(r) if (q[2] >= .75 if q[2] is not None else q[1] >= .6 * m)), r[0][0])
+        v0 = next(q[1] for q in r if q[0] >= tz)
+        t8 = next((q[0] for q in r if q[0] > tz and q[1] < 8), t)
+        # początek kłopotu: jeszcze wcześniej, gdy auto jechało równo z normalnym tempem
+        pocz = next((q[0] for q in reversed(r) if tz - 3 <= q[0] <= tz and (q[2] >= .96 if q[2] is not None else q[1] >= .95 * m)), tz - 1)
+        e = self.dodaj(i, "stoi", pocz)
+        e["st"] = True
+        e["bad"] = {"tz": pocz, "od": tz, "t8": t8, "v0": v0, "do": t + 10, "nast": t, "nagle": t8 - tz <= max(v0, 8) / 7 + 1 or min(q[1] for q in r if q[0] >= tz) < -1.5}
+        self.badaj(e, t)
+
+    def badaj(self, e, t):
+        """Rozstrzyga rodzaj zdarzenia i poprawia go jeszcze przez chwilę, gdy widać już, co stało się z innymi."""
+        b, i = e["bad"], e["i"]
+        b["nast"] = t + .5
+        pct, pow_, dl = self.klatki[-1][1], self.klatki[-1][2], self.s.dlugosc_toru() or 4000
+        if e["typ"] in POSTOJ and not e.get("pewny"):
+            kand, stal = [], None
+            for j in self.s.kierowcy():
+                if j == i or pct[j] < 0 and not any(x["i"] == j and abs(x["t"] - b["tz"]) < 8 for x in self.lista[-12:]):
+                    continue
+                ich = next((x for x in self.lista[-12:] if x["i"] == j and x.get("st") and -25 < x["t"] - b["tz"] < 6), None)
+                d, kiedy = self.odstep(i, j, b["tz"] - .8, b["tz"] + .6)
+                if ich and ich["t"] < b["tz"] - 1.5:  # tamten miał kłopot wcześniej: wjechał w niego albo tylko przez niego stanął
+                    d2, k2 = self.odstep(i, j, b["tz"], b["t8"] + 1)
+                    if d2 < STYK and b["nagle"]:
+                        kand.append((0, d2, j, k2))
+                    elif (q := ((ich["pct"] - e["pct"] + .5) % 1 - .5) * dl) > -20 and q < 250:
+                        stal = j
+                    continue
+                if d < STYK:
+                    poza = any(q[2][j] == 0 for q in self.klatki if kiedy < q[0] < kiedy + 5)
+                    kand.append((0 if ich else 1 if poza else 2, d, j, kiedy))
+            if b["nagle"] and kand:
+                st, d, j, kiedy = min(kand)
+                e.update(typ="kontakt", z=j, moze=st == 2)
+                e["t"] = min(e["t"], kiedy)
+            elif stal is not None:
+                e["typ"] = "za"
+            elif b["nagle"]:
+                e["typ"] = "wypadek"
+            else:
+                v = self.przebieg(i, t - 1.2)
+                e["typ"] = "wolno" if i in self.stoja and v and v[-1][2] > 2.5 else "zjechal" if pow_[i] == 0 or e["typ"] == "zjechal" else "stoi"
+            b["kand"] = kand
+        if t > b["do"] and (e["typ"] != "wolno" or i not in self.stoja):
+            n = b.get("kand") or []
+            print(f"race control: {e['typ']} auto {i} {b['v0']:.0f} m/s, hamował {b['t8'] - b['od']:.1f} s, obok {[(j, round(d, 1), st) for st, d, j, _ in n][:4]} {e['gdzie']}", flush=True)
+            del e["bad"]
+
+    def moj_kontakt(self, t):
+        """O moim aucie gra mówi wprost: 7 to lekki kontakt z autem, 8 zderzenie."""
+        k = self.s.g("PlayerIncidents", 0) & 0xFF
+        nowy, self.kod = k != self.kod and k in (7, 8), k
+        ja = self.s.ja
+        if not nowy or ja not in self.s.kierowcy():
+            return
+        kand = [(self.odstep(ja, j, t - 1, t)[0], j) for j in self.s.kierowcy() if j != ja]
+        d, j = min(kand, default=(999, None))
+        e = self.dodaj(ja, "kontakt" if k == 8 else "dotyk", t)
+        if e["typ"] in POSTOJ:
+            e.update(typ="kontakt" if k == 8 or e["typ"] == "kontakt" else "dotyk", pewny=True, moze=False, z=j if d < 12 else None)
+
+    def to_samo(self, i, t):
+        """Auto dalej stoi tam, gdzie już je zgłoszono."""
+        e = self.ostatnie(i, t, 900)
+        return bool(e and e.get("st") and abs(e["pct"] - (self.s.g("CarIdxLapDistPct") or {i: -1})[i]) < .004)
+
+    def punkty(self, i, ile, t):
+        """Gra podaje punkty z opóźnieniem, więc dopisujemy je do zdarzenia sprzed chwili."""
+        e = self.ostatnie(i, t, 25)
+        if e:
+            e["x"] += ile
+        else:
+            self.dodaj(i, "inc", t - 4)["x"] = ile
+
+    def dodaj(self, i, typ, t):
+        e = self.ostatnie(i, t, SCAL) if i is not None else None
+        if e:
+            if RODZAJE[typ][1] > RODZAJE[e["typ"]][1]:
+                e["typ"] = typ
+            e["kon"], e["t"], e["wyk"] = max(e["kon"], t), min(e["t"], t), time.monotonic()
+            return e
+        g = self.s.g
+        p = (g("CarIdxLapDistPct") or {i: -1})[i] if i is not None else -1
+        if i is None:  # żółta: pokazuj miejsce ostatniego wypadku, jeśli był przed chwilą
+            x = next((e for e in reversed(self.lista) if e["i"] is not None and t - e["t"] < 10), None)
+            p = x["pct"] if x else -1
+        self.nr += 1
+        e = {"id": self.nr, "i": i, "typ": typ, "t": t, "kon": t, "wyk": time.monotonic(), "ses": g("SessionNum", 0), "pct": p, "x": 0,
+             "okr": max(0, (g("CarIdxLap") or {i: 0})[i]) if i is not None else None, "gdzie": self.gdzie(p)}
+        self.lista = (self.lista + [e])[-MAKS:]
+        return e
+
+    def gdzie(self, p):
+        if p is None or p < 0:
+            return ""
+        z = self.s.numery.znajdz(p)
+        if not z:
+            return f'{p * 100:.0f}% of the lap'
+        nr, naz = str(z[2] or ""), str(z[3] or "")
+        return naz if naz and (not nr or nr in naz) else f'Turn {nr}' + (f", {naz}" if naz else "") if nr else naz
+
+    # --- powtórka ----------------------------------------------------------------
+    # Gra potrzebuje czasu na przewinięcie. Polecenie odtwarzania wysłane w tym czasie kasuje skok, a telemetria
+    # pokazuje wtedy SessionNum -1. Dlatego każdy krok czeka na potwierdzenie z gry.
+    def idz(self, nr):
+        """Powtórka kilka sekund przed zdarzeniem, z kamerą Chase na tym aucie."""
+        s, e = self.s, next((e for e in self.lista if e["id"] == nr), None)
+        if not e or not s.moge_kamere():
+            return
+        self.wybrany = nr
+        i = e["i"]
+        if i is None:  # żółta flaga: auto, które było najbliżej w czasie
+            x = min((q for q in self.lista if q["i"] is not None), key=lambda q: abs(q["t"] - e["t"]), default=None)
+            i = x["i"] if x and abs(x["t"] - e["t"]) < 15 else None
+            t = min(e["t"], x["t"]) if i is not None else e["t"]
+        else:
+            t = e["t"]
+        if i is not None:
+            s.ogladaj(i)
+        if self.kopia is None and not self.za() and not self.plik():
+            self.kopia = copy.deepcopy((s.tor, s.hist))
+        s.ir.replay_set_play_speed(0)
+        self.skacze = {"etap": "pauza", "od": time.monotonic(), "start": time.monotonic(), "cel": max(0.0, t - self.u("przed", 6)), "ses": e["ses"], "i": i, "proba": 0}
+
+    def na_zywo(self, i=None):
+        self.wybrany = None
+        s = self.s
+        if i is not None:
+            s.ogladaj(i)
+        if not self.za() and self.skacze is None:
+            s.ir.replay_set_play_speed(1)
+            if i is not None:
+                s.kamera_chase(i)
+            return
+        s.ir.replay_search(irsdk.RpySrchMode.to_end)
+        self.skacze = {"etap": "koniec", "od": time.monotonic(), "start": time.monotonic(), "i": i}
+
+    def gdzie_powtorka(self):
+        """(numer części sesji, sekunda) obrazu powtórki albo None w trakcie przewijania."""
+        g = self.s.g
+        n = g("SessionNum", -1)
+        if n < 0:
+            return None
+        t = g("ReplaySessionTime")
+        return (g("ReplaySessionNum", n), t) if t is not None else (n, g("SessionTime", 0))
+
+    def prowadz(self):
+        """Wołane w każdym obiegu silnika: pilnuje rozpoczętego skoku aż do końca."""
+        k, s, t = self.skacze, self.s, time.monotonic()
+        if not k:
+            if self.kopia and not self.za() and s.g("SessionNum", -1) >= 0:  # znowu na żywo
+                (s.tor, s.hist), self.kopia = self.kopia, None
+            return
+        ile, gdzie = t - k["od"], self.gdzie_powtorka()
+
+        def etap(n):
+            k.update(etap=n, od=t)
+        if t - k["start"] > 60:
+            print("powtórka: gra nie odpowiedziała", flush=True)
+            self.skacze = None
+        elif k["etap"] == "pauza":
+            if ile > .15 and s.g("ReplayPlaySpeed", 0) == 0 or ile > .8:
+                self.szukaj(k, gdzie)
+                etap("skok")
+        elif k["etap"] == "skok":
+            if gdzie is None:
+                k["od"] = t  # jeszcze przewija
+            else:
+                if gdzie != k.get("ost"):
+                    k["ost"], k["ost_t"] = gdzie, t
+                if ile > .12 and gdzie[0] == k["ses"] and (abs(gdzie[1] - k["cel"]) < 3 or ile > .5 and self.dziura(k)):
+                    if k["i"] is not None:
+                        s.kamera_chase(k["i"])
+                    etap("kamera")
+                elif ile > 1.5 and t - k["ost_t"] > .5 or ile > 2.5:
+                    print(f"powtórka: próba {k['proba']}, cel {k['ses']}/{k['cel']:.0f}, jest {gdzie[0]}/{gdzie[1]:.0f}, klatka {s.g('ReplayFrameNum', 0)}", flush=True)
+                    if k["proba"] >= 9:  # kamera i tak na tym aucie, gra w najbliższym znalezionym miejscu
+                        if k["i"] is not None:
+                            s.kamera_chase(k["i"])
+                        etap("kamera")
+                    else:
+                        self.szukaj(k, gdzie)
+                        etap("skok")
+        elif k["etap"] == "kamera":
+            if ile > .15:
+                s.ir.replay_set_play_speed(1)
+                etap("sprawdz")
+        elif k["etap"] == "sprawdz":
+            if ile > .6:
+                zla, stoi = k["i"] is not None and s.g("CamCarIdx", k["i"]) != k["i"], s.g("ReplayPlaySpeed", 1) == 0
+                k["razy"] = k.get("razy", 0) + 1
+                if not (zla or stoi) or k["razy"] > 4:
+                    self.skacze = None
+                    return
+                if zla:
+                    s.kamera_chase(k["i"])
+                if stoi:
+                    s.ir.replay_set_play_speed(1)
+                etap("sprawdz")
+        elif k["etap"] == "koniec":
+            if gdzie and ile > .3 and (not self.za() or ile > 3):
+                s.ir.replay_set_play_speed(1)
+                if k["i"] is not None:
+                    s.kamera_chase(k["i"])
+                    etap("sprawdz")
+                else:
+                    self.skacze = None
+
+    def szukaj(self, k, gdzie):
+        """Najpierw skok do czasu sesji, potem po klatkach, coraz bliżej: gra miewa w powtórce dziury i na czas nie trafia."""
+        k["proba"] += 1
+        ir, kl, cel, pkt = self.s.ir, self.s.g("ReplayFrameNum", 0) or 0, k["cel"], k.setdefault("pkt", [])
+        jest = gdzie and gdzie[0] == k["ses"] and kl > 0
+        if k["proba"] == 1 or not jest:
+            ir.replay_search_session_time(k["ses"], int(cel * 1000))
+            return
+        pkt.append((kl, gdzie[1]))
+        przed, po = max((p for p in pkt if p[1] <= cel), default=None), min((p for p in pkt if p[1] > cel), default=None)
+        if przed and po and po[0] > przed[0]:
+            u = min(.9, max(.1, (cel - przed[1]) / (po[1] - przed[1])))
+            if k["proba"] > 4:
+                u = .5
+            n = przed[0] + (po[0] - przed[0]) * u
+        else:
+            n = kl + (cel - gdzie[1]) * 60
+        ir.replay_set_play_position(irsdk.RpyPosMode.begin, max(0, int(n)))
+
+    def dziura(self, k):
+        """Szukanej chwili nie ma w nagraniu: sąsiednie klatki są już przed nią i po niej."""
+        p = k.get("pkt") or []
+        a, b = [x[0] for x in p if x[1] <= k["cel"]], [x[0] for x in p if x[1] > k["cel"]]
+        return bool(a and b) and min(b) - max(a) < 120
+
+    def opis(self, e, w):
+        x = w.get(e.get("z")) if e["typ"] in ("kontakt", "dotyk") else None
+        if not x:
+            return RODZAJE[e["typ"]][0]
+        kto = f"#{x['nr']} {x['kier']}"
+        return f'Light contact with {kto}' if e["typ"] == "dotyk" else f'Possible contact with {kto}' if e.get("moze") else f'Contact with {kto}'
+
+    def widok(self, t, wyniki, obok):
+        s, g = self.s, self.s.g
+        w = {r["i"]: r for k in wyniki for r in k["wiersze"]}
+        moja = next((k for k in wyniki if k["moja"]), None)
+        l = []
+        za, widz, teraz = self.za(), set(), time.monotonic()
+        for e in reversed(self.lista):
+            # Na mapie: auto, które wciąż stoi, albo chwilę po zdarzeniu. W powtórce wtedy, gdy obraz właśnie je pokazuje
+            stoi = e["i"] in self.stoja and e["i"] not in widz and bool(e.get("st"))
+            widz.add(e["i"])
+            mapa = -1 <= t - e["t"] < 6 and e["ses"] == g("SessionNum", 0) if za or self.kopia else stoi or teraz - e["wyk"] < 5
+            r = w.get(e["i"]) or {}
+            ts = int(max(0, e["t"]))
+            l.append({**e, "kiedy": f"{ts // 3600}:{ts // 60 % 60:02d}:{ts % 60:02d}", "wiek": teraz - e["wyk"], "mapa": mapa, "opis": self.opis(e, w), "ikona": RODZAJE[e["typ"]][2],
+                      "waga": RODZAJE[e["typ"]][1], "nr": r.get("nr", ""), "kier": r.get("kier", "") or ('Full course' if e["i"] is None else "auto"),
+                      "kolor": r.get("klasa_kolor", "#ffffff"), "poz": r.get("poz", ""), "ja": r.get("ja", False), "trwa": stoi})
+        pow_ = g("CarIdxTrackSurface") or {}
+        tor = sum(1 for i in w if pow_ and pow_[i] in (0, 3))
+        box = sum(1 for i in w if pow_ and pow_[i] in (1, 2))
+        lid = moja["wiersze"][0] if moja and moja["wiersze"] else {}
+        rek = next((r["naj"] for r in (moja or {}).get("wiersze", []) if r["rekord"]), "–")
+        ja = w.get(s.ja) or {}
+        sp = s.sr_paliwo()
+        pola = [('Class leader', lid.get("kier") or "–"), ('Our car', f"P{ja['poz']}  #{ja['nr']}" if ja.get("poz") else "–"),
+                ('Ahead of us', f"{obok[0][0]}  {obok[0][1]}" if obok[0] else "–"), ('Behind us', f"{obok[1][0]}  {obok[1][1]}" if obok[1] else "–"),
+                ('Fastest lap', rek), ('Our last lap', ja.get("ost") or "–"),
+                ('Fuel for', f"{g('FuelLevel', 0) / sp:.1f} laps" if sp and g("FuelLevel", 0) > 0 else "–"), ('On track / in pits', f"{tor} / {box}")]
+        return {"lista": l, "wybrany": self.wybrany, "za": za, "pola": pola}
+
+
+class Dane(radar.Zrodlo):
+    def czytaj(self, ir, teraz):
+        p = ir["CarIdxLapDistPct"]
+        return list(p) if p else None
+
+
+class Pozycje(QObject):
+    """Miejsca aut na torze prosto z każdej klatki gry (60 razy na sekundę), z pominięciem wolniejszego silnika."""
+    s_klatka = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.dziala, self.pct, self.t, self.czeka, self.demo = False, None, 0.0, False, None
+        self.znacznik, self.ost = None, 0.0
+
+    def chce(self, tak):
+        if tak and not self.dziala:
+            self.dziala, self.czeka = True, False
+            threading.Thread(target=self.petla, args=(object(),), daemon=True).start()
+        elif not tak:
+            self.dziala, self.pct = False, None
+
+    def gdzie(self, i, dom):
+        p = self.pct
+        return p[i] if p and i is not None and i < len(p) and p[i] >= 0 and time.monotonic() - self.t < .5 else dom
+
+    def zywe(self):
+        return self.pct is not None and time.monotonic() - self.t < .5
+
+    def petla(self, ja):
+        self.znacznik, zr, blad = ja, Dane(), None
+        while self.dziala and self.znacznik is ja:
+            try:
+                demo = self.demo  # główne okno może je wyłączyć w trakcie
+                if demo:
+                    time.sleep(.016)
+                    p = demo()
+                else:
+                    p = zr.klatka(time.monotonic())
+                if p is None:
+                    time.sleep(.02)
+                    continue
+                self.t = time.monotonic()
+                if p != self.pct:
+                    self.pct = p
+                    if not self.czeka and self.t - self.ost > .03:  # 30 razy na sekundę wygląda tak samo, a kosztuje połowę
+                        self.czeka, self.ost = True, self.t
+                        self.s_klatka.emit()
+            except Exception as e:
+                if repr(e) != blad:
+                    blad = repr(e)
+                    print("pozycje aut:", flush=True)
+                    traceback.print_exc()
+                time.sleep(.5)
+        zr.zamknij()

@@ -1,5 +1,5 @@
 {
-"wersja": "1.10.3",
+"wersja": "1.10.4",
 "baza": 1,
 "opis": [
 "Treść nie wychodzi już poza okno programu po przesuwaniu",
@@ -15,7 +15,7 @@
 23872
 ],
 "__pycache__/aktualizacja.cpython-312.pyc": [
-"f1e7eee81b3b73dbb79dcbda977d879f4b80d20e980c2479d0cdf87a3a185c55",
+"d4dd5d3a8236e3e509830fd4f35b18b69631336a4a8f20df9b61f4c749d2cc7b",
 17008
 ],
 "__pycache__/boks.cpython-312.pyc": [
@@ -47,8 +47,8 @@
 5825
 ],
 "__pycache__/inzynier.cpython-312.pyc": [
-"8dd73e444d2776b54d5a27affe4cafbbd6c549b67d489dbf622d7f35060c8a00",
-241133
+"ed9f3fd176ca0a57d6a4d16e4e87e6f518d8dbbb8ecf828106bffca83f5d28ad",
+243820
 ],
 "__pycache__/jezyk.cpython-312.pyc": [
 "0d0375f26d0698cd8cbc6c315ace28b68d090005bf27266a08d84b4fd55181c4",
@@ -59,8 +59,8 @@
 17868
 ],
 "__pycache__/kontrola.cpython-312.pyc": [
-"ca85ef526a3e313469125f5a989409ddab7b8ca98aec53cf07bff3593848805e",
-46725
+"cb8d3f250a08413c88da6c0010211ac50f7dbb29aefc8d75ef832b7ba24150b7",
+47048
 ],
 "__pycache__/mapa.cpython-312.pyc": [
 "3487bfe935ccf673841efa4dd3f505abf6248abc3435e31a959cd2334d279344",
@@ -119,7 +119,7 @@
 14690
 ],
 "aktualizacja.py": [
-"e4eb2f4a743345574a300b603fabce9764c89fb37a56b0ee285f72e4261149f3",
+"774d22cb0232f375ef57794f6eead32f0b734692ef20a2b6aa2d115c168cca15",
 7625
 ],
 "boks.py": [
@@ -143,7 +143,7 @@
 23654
 ],
 "en/__pycache__/aktualizacja.cpython-312.pyc": [
-"e99f2008b866aec57ddbdc98f20d75214447993ff35c419b80e884378e208088",
+"b25c6e7c6491e56220259e6f869e81cb78a9e02ba7ec5f7a80b1467331794b47",
 17150
 ],
 "en/__pycache__/boks.cpython-312.pyc": [
@@ -175,8 +175,8 @@
 5358
 ],
 "en/__pycache__/inzynier.cpython-312.pyc": [
-"6b93e8f09da506db6369ad0ccbb83bfb300080d18047012be36502b525fd143f",
-238697
+"139977c390fba731379f79b034c684324c48c25de3060273e07e3b2dec2a4759",
+241384
 ],
 "en/__pycache__/jezyk.cpython-312.pyc": [
 "240147da4fb7e4f2dc650036b2b105055bb3e7610469b70f46d245cb7e91b395",
@@ -187,8 +187,8 @@
 20310
 ],
 "en/__pycache__/kontrola.cpython-312.pyc": [
-"1a0b5020259005e944827d709484694310249046089956aa2e20ab4dc85e2fdb",
-46690
+"0aeab767d19474018e99c0b3792bb159f31cba0ec71957904d22856ab0636319",
+47013
 ],
 "en/__pycache__/mapa.cpython-312.pyc": [
 "ab9789ff36db2391cbcb722b03e2d03696b7023c18785172046456555b2270d6",
@@ -247,7 +247,7 @@
 14601
 ],
 "en/aktualizacja.py": [
-"f9f822053eddb40446354284aac3aa97f19c64d000ea1d3c63fd7fa189b13f79",
+"f2b1509d99b4fc1ad6a805e0cf9a6e001baa2a156f222ee1bad44d16fea91b2e",
 7673
 ],
 "en/boks.py": [
@@ -279,8 +279,8 @@
 4889
 ],
 "en/inzynier.py": [
-"e739d693a4bb066b53d3d3ad5351b25743b32acb49d2002d887f546fbe633a60",
-126282
+"5b6eae2ffba3223d7ba5341636eee25d825da9cf5c9dcff762b49c27e3045c72",
+127662
 ],
 "en/jezyk.py": [
 "1e5f62170597a77670883f67fad193218e986ad5caf9344314b85241402d540a",
@@ -291,8 +291,8 @@
 16376
 ],
 "en/kontrola.py": [
-"aca8072a085e127945cc6cbdafc85b063174f43a159af27257e1616de322d004",
-26060
+"7cdd8ebc9d8a914600938de32306d60b8dda4f4fcaffdec05b6becf604701d32",
+26435
 ],
 "en/mapa.py": [
 "72d9c1ac18f0d54ffffa38ffaa8e8b7823c46f5a003986d782db79be6bd1a00d",
@@ -383,8 +383,8 @@
 5143
 ],
 "inzynier.py": [
-"9f5b0c7c5fd3a3b5e09cd0efd3e94a9c6842645335a6c5c5f1f4b8b6676ce209",
-127299
+"0804177a27eff25b03c51679e984a9e842ec5e73535b17109ce3e339336c5a6e",
+128679
 ],
 "jezyk.py": [
 "915eb87e764dc6679e8f9b2f16240379e734a641365b6632015be35b70b4f260",
@@ -395,8 +395,8 @@
 14128
 ],
 "kontrola.py": [
-"6f0d3990d63b1264b7478da29b7174ec22af0300be35ee7164ef49dd1a38a0be",
-26085
+"b70650ba5a990fa740fa335bdc78d6ac84e24ec9371524d78d705abc1123a00f",
+26460
 ],
 "mapa.py": [
 "b29c6da13f719440ccbcfd0e8aa881de5204973550d819cedc384cbba0bc5cf4",
