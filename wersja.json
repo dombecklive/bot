@@ -1,15 +1,15 @@
 {
-"wersja": "1.10.0",
+"wersja": "1.10.1",
 "baza": 1,
 "opis": [
-"Angielska wersja programu: Ustawienia → Program → Język / Language",
-"Trzy angielskie głosy: James, Oliver i Emma",
-"Wybór języka w instalatorze"
+"Race Control rozróżnia kontakt z autem (i z kim), samotny wypadek oraz zjazd na bok",
+"Płynne przesuwanie okna programu, także między monitorami",
+"Lepsze wykrywanie aut, które stanęły po obrocie"
 ],
 "opis_en": [
-"English version of the app: Settings → App → Language",
-"Three English voices: James, Oliver and Emma",
-"Language choice in the installer"
+"Race Control tells car contact (and with whom) from a solo incident or a car pulling over",
+"Smooth dragging of the app window, also between monitors",
+"Better detection of cars that stop after a spin"
 ],
 "pliki": {
 "__pycache__/ai.cpython-312.pyc": [
@@ -17,7 +17,7 @@
 23872
 ],
 "__pycache__/aktualizacja.cpython-312.pyc": [
-"52ff716ab41f006cc9ade4a5a610a195059828811a967593165391f42f115cc7",
+"3c337d7d8b1b567b9d2bcbb59d370f4b7856cde6ef6f603a3faccc1fa4215af4",
 17008
 ],
 "__pycache__/boks.cpython-312.pyc": [
@@ -45,12 +45,12 @@
 43487
 ],
 "__pycache__/info.cpython-312.pyc": [
-"3a1611a0a145c02044a4c327ad16e9b9f032d4548984954eeb11c55b9190893d",
-5731
+"19084dfd0446966ee3357d170e1c25366132960df2107c21e73d60367f38e838",
+5825
 ],
 "__pycache__/inzynier.cpython-312.pyc": [
-"d446c1892a8535567fe55f5caf5ea7db5d08bed2ee5311f420aad4131171ef87",
-234901
+"61388b3799c3d1f0caf2213ab245591a5a5bf2896fd60cf44bb7010a4da3304c",
+239836
 ],
 "__pycache__/jezyk.cpython-312.pyc": [
 "0d0375f26d0698cd8cbc6c315ace28b68d090005bf27266a08d84b4fd55181c4",
@@ -61,8 +61,8 @@
 17646
 ],
 "__pycache__/kontrola.cpython-312.pyc": [
-"b234288331b6d551e5fb4fdd559a5448d98bb1b40b56568a33e7506adba21489",
-32445
+"ca85ef526a3e313469125f5a989409ddab7b8ca98aec53cf07bff3593848805e",
+46725
 ],
 "__pycache__/mapa.cpython-312.pyc": [
 "3487bfe935ccf673841efa4dd3f505abf6248abc3435e31a959cd2334d279344",
@@ -77,8 +77,8 @@
 2818
 ],
 "__pycache__/panele.cpython-312.pyc": [
-"1b9e8af0c727e2787c2d5129bf4853a43a1b8454d3827d10a30bd24e306df126",
-197527
+"91c044f6b643021cd08deaf76e1ea6d321f01161ee3434f406c62c924537d9b4",
+198472
 ],
 "__pycache__/przycisk.cpython-312.pyc": [
 "fa4cd87ebc6b18bd26d2c9968f586fc08181c606b4621f8b7b2b545c060c0c18",
@@ -101,8 +101,8 @@
 4858
 ],
 "__pycache__/tor.cpython-312.pyc": [
-"963bf93f981ba1316b9666fe34a9d5a2012082e2760df464c941c609bfac92c1",
-10595
+"322c4f6b533585a4521d74ae2b8b9a48114949a3d5efaa3bcb7c01304230b0c8",
+10604
 ],
 "__pycache__/trener.cpython-312.pyc": [
 "6c334337ccb75ed798e80408021d1b2efb2884c902ddcb9e57e3381294422def",
@@ -113,7 +113,7 @@
 14690
 ],
 "aktualizacja.py": [
-"05f3beb3996f4210db8b5000593b1b6af5edb3d19b1c8610afcc46937a9108a1",
+"a75e76cfe3de415ba7f38c33a7f0439ea3cf643c0132d0681888ba669beabfb4",
 7625
 ],
 "boks.py": [
@@ -137,7 +137,7 @@
 23654
 ],
 "en/__pycache__/aktualizacja.cpython-312.pyc": [
-"35a56b33dc7613c6b1e70649b933c0fd21460977dc661b42bb1ceaf8fccfd4b5",
+"9ffcb914867b91124165b2a7acae1ef949a3296a63cec96b468cb5f8604b28d1",
 17150
 ],
 "en/__pycache__/boks.cpython-312.pyc": [
@@ -165,12 +165,12 @@
 43295
 ],
 "en/__pycache__/info.cpython-312.pyc": [
-"da4033f2c8d448c184053f79f8a7a179752f1f621c81e6c7920b74991bbe8908",
-5270
+"8c8a23ad3c67c33a89640af3bb279469082c58c913b13ebca49824fd3a11f2f7",
+5358
 ],
 "en/__pycache__/inzynier.cpython-312.pyc": [
-"ab180bde00b1eb33867e677cc8bb58d707e27a78b27d47697fceb84518bc3741",
-232426
+"dfb758b9bf3ce535b4c6cc01762c9cf41cf1da3fb002e97d1224e2b283b5cd92",
+237361
 ],
 "en/__pycache__/jezyk.cpython-312.pyc": [
 "240147da4fb7e4f2dc650036b2b105055bb3e7610469b70f46d245cb7e91b395",
@@ -181,8 +181,8 @@
 20063
 ],
 "en/__pycache__/kontrola.cpython-312.pyc": [
-"15e397c3b5c5a43eb088bfc0f818b351541cdc8deab05abe15d3a4cdc8677dec",
-32432
+"1a0b5020259005e944827d709484694310249046089956aa2e20ab4dc85e2fdb",
+46690
 ],
 "en/__pycache__/mapa.cpython-312.pyc": [
 "ab9789ff36db2391cbcb722b03e2d03696b7023c18785172046456555b2270d6",
@@ -197,8 +197,8 @@
 2821
 ],
 "en/__pycache__/panele.cpython-312.pyc": [
-"8b241f33373df24c6e964ba15a7fe5a083aa4101c35e54a320c751f4a0021b94",
-196688
+"e27ff4a57221a766332dce107afedb9deddf741c08d322b9badd6db5d797ad7f",
+197633
 ],
 "en/__pycache__/przycisk.cpython-312.pyc": [
 "a8bf4af20ffcf0f4da1b86845d11e8754624349b4602cfe3611cbb4423a74802",
@@ -221,8 +221,8 @@
 4282
 ],
 "en/__pycache__/tor.cpython-312.pyc": [
-"9c7172cf7a38c20c968a4a4ccb9377c2b91cfb371de14daa943f61583b7bf71a",
-10598
+"0ce6c35ec69f1974ee959e6007e6432b9ef6ee8c46626e3d61b9892ecc452d65",
+10607
 ],
 "en/__pycache__/trener.cpython-312.pyc": [
 "e699328a56520a9187eb63bcb46e5fc689fd26d2f3cb4546b8d5f59366d115b0",
@@ -233,7 +233,7 @@
 14601
 ],
 "en/aktualizacja.py": [
-"c0a6f2084f99d541ae581a51c53890e189882e752d497fa04814180af4a59e9d",
+"e236db48fba8c7b6d12c796d36d24865b4ade9054863ff2c9d9a6beff3fdeac5",
 7673
 ],
 "en/boks.py": [
@@ -261,12 +261,12 @@
 24078
 ],
 "en/info.py": [
-"e3c376a5a614f3d0ff29c633d71a5c464f49ce25e34acbcf99bc2c8eaaa8a0d6",
-4794
+"f8cfb56a7da6b2f517d7cc24135f128a7f8e61a3871945bdd984b2e6b7f72eca",
+4889
 ],
 "en/inzynier.py": [
-"15038cf5eb6c283ae7bd13f4024e5f6d2987f7ac3dd8d5af8602461dfd1702d9",
-122885
+"022072ece0438a099995564f206c11a93e4bfc117aaaeb40d64ba45cdc2a9f2f",
+125482
 ],
 "en/jezyk.py": [
 "1e5f62170597a77670883f67fad193218e986ad5caf9344314b85241402d540a",
@@ -277,8 +277,8 @@
 16158
 ],
 "en/kontrola.py": [
-"37f9308fcba0aca0f15bdd2d2023439d17824e07ca891bb51ad51fde9b4ede05",
-18038
+"aca8072a085e127945cc6cbdafc85b063174f43a159af27257e1616de322d004",
+26060
 ],
 "en/mapa.py": [
 "72d9c1ac18f0d54ffffa38ffaa8e8b7823c46f5a003986d782db79be6bd1a00d",
@@ -293,8 +293,8 @@
 1716
 ],
 "en/panele.py": [
-"dc63d4bb6accfcff9ee005eb4e23cb34625a56663f6c4b2655f0d48936876412",
-107437
+"0cee07c22bede97c98fe32162e1c1c3f150547b200d9e16eb5a7babffc196ee3",
+108009
 ],
 "en/przycisk.py": [
 "1f5bb654403eac5807ba9d215e7df4c9bc043061e5d18a5e701a9816be71eeec",
@@ -317,8 +317,8 @@
 2661
 ],
 "en/tor.py": [
-"002fa200225a765a8ca4e4914b04fa11e2b570aca1f2e14b92142ab648b98a58",
-6834
+"97577df1079bdb1373f03d4ec48151719b2bb636ab13ac582656d945b601626f",
+6879
 ],
 "en/trener.py": [
 "c090f106dafe7d488d0909a7c672764aa3a96deee2faeccde3dd35113d760667",
@@ -357,12 +357,12 @@
 5593634
 ],
 "info.py": [
-"ae66431a0b14f90c4569aec36fa0e1ed507abed509f779d969b69dcf4801fff8",
-5045
+"538ac47831b917295bed3bda8a4bcabcb09c6891095b341d606050e31294eb89",
+5143
 ],
 "inzynier.py": [
-"541dd7ae8074fabbebb4bb8aeb01fec2e2a326b29b2aaf2475211baf9627a857",
-123882
+"97b1af55acddc3d2692222e1e1ba62dec8214b0ac942be4d250ca26323426219",
+126479
 ],
 "jezyk.py": [
 "915eb87e764dc6679e8f9b2f16240379e734a641365b6632015be35b70b4f260",
@@ -373,8 +373,8 @@
 13912
 ],
 "kontrola.py": [
-"37d7bb3611c0bb045f95ccc8d8a3d81524c023b6a7eda29c7c0aef314105d04a",
-18047
+"6f0d3990d63b1264b7478da29b7174ec22af0300be35ee7164ef49dd1a38a0be",
+26085
 ],
 "mapa.py": [
 "b29c6da13f719440ccbcfd0e8aa881de5204973550d819cedc384cbba0bc5cf4",
@@ -393,8 +393,8 @@
 1716
 ],
 "panele.py": [
-"11b0da5b427cbb3fc1687224053d499dcb831a7ba0f5d5aa477a415718a7640e",
-107877
+"ff1fa2b2a0e88d7f62450d4c335bca1478b56b80e9d15bcf9cf7040240b90cff",
+108449
 ],
 "przycisk.py": [
 "f1e6943d343b1a5631f63540496a1e2aa77542649a4ebce6ceb613cdb8211f20",
@@ -417,8 +417,8 @@
 3314
 ],
 "tor.py": [
-"002fa200225a765a8ca4e4914b04fa11e2b570aca1f2e14b92142ab648b98a58",
-6834
+"97577df1079bdb1373f03d4ec48151719b2bb636ab13ac582656d945b601626f",
+6879
 ],
 "tory.json": [
 "3b7c5b6e7ba9ca94bcdbdde779845473b93787c6eb128876a54fb652c3b8d3a1",

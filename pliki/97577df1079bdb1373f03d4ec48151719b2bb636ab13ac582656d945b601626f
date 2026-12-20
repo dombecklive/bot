@@ -1,0 +1,165 @@
+"""Śledzi każde auto na bieżąco: dokładne różnice czasowe, stinty i postoje.
+
+Tor jest podzielony na punkty. Zapamiętujemy, o której każde auto minęło każdy punkt, więc
+różnica = teraz minus chwila, gdy auto z przodu było w tym samym miejscu. Działa cały czas,
+nie tylko na linii mety."""
+import math
+from collections import deque
+from statistics import median
+
+PKT = 200
+
+
+class Rywal:
+    def __init__(self, start, pewny):
+        self.start, self.pewny = start, pewny  # pewny = widzieliśmy początek stintu
+        self.stinty = []
+        self.boks_t = self.boks_d = None
+        self.aleja = False
+        self.postoj = None
+        self.widziany = 0.0
+        self.zegary = {"aleja": [None, None], "boks": [None, None]}  # [od kiedy trwa, ile trwał ostatni]
+
+    def mierz(self, co, trwa, t, pewny):
+        """Czas w alei albo na stanowisku. Pomiar zaczyna się tylko, gdy widzieliśmy początek."""
+        z = self.zegary[co]
+        if trwa and z[0] is None:
+            z[0] = t if pewny else -1
+        elif not trwa and z[0] is not None:
+            if z[0] >= 0:
+                z[1] = t - z[0]
+            z[0] = None
+
+
+class Tor:
+    def __init__(self):
+        self.t = 0.0
+        self.d, self.td, self.zly, self.mija, self.r = {}, {}, {}, {}, {}
+        self.ruch = {}  # auto -> próbki (czas, dystans) z ostatniej sekundy
+        self.stal = {}  # gdzie auto ostatnio stało i kiedy ruszyło
+
+    def krok(self, t, ids, okr, pct, pow_, aleja, wyscig, stan):
+        """Zwraca listę aut, które właśnie wjechały do alei serwisowej."""
+        self.t, zjechali = t, []
+        for i in ids:
+            if pct[i] < 0:  # auta nie ma w świecie (garaż, chwilowy zanik)
+                r = self.r.get(i)
+                if r:  # zniknął w boksie: nie wiemy, ile naprawdę stał
+                    r.zegary["aleja"][0] = r.zegary["boks"][0] = None
+                if r and not wyscig and t - r.widziany > 10:
+                    del self.r[i]
+                continue
+            self._pozycja(i, t, okr[i] + pct[i], pct[i])
+            d = self.d[i]
+            h = self.ruch.setdefault(i, deque())
+            if h and not -.006 < d - h[-1][1] < .05:  # teleport, holowanie; lekko w tył stacza się auto po obrocie
+                h.clear()
+            h.append((t, d))
+            while t - h[0][0] > 1.2:
+                h.popleft()
+            r = self.r.get(i)
+            nowy = r is None
+            if r is None or (wyscig and stan < 4):
+                r = self.r[i] = Rywal(d, not wyscig or stan < 4 or d < 1.2)
+            if t - r.widziany > 2:
+                nowy = True
+            r.mierz("aleja", bool(aleja[i]) or pow_[i] == 1, t, not nowy)
+            r.mierz("boks", pow_[i] == 1, t, not nowy)
+            r.widziany = t
+            if aleja[i] and not r.aleja and stan == 4:
+                zjechali.append(i)
+            r.aleja = bool(aleja[i])
+            if pow_[i] == 1:
+                if not wyscig:
+                    r.start = d
+                elif stan == 4 and r.boks_t is None:
+                    r.boks_t, r.boks_d = t, d
+            elif r.boks_t is not None:
+                if t - r.boks_t >= 3:
+                    if r.pewny and r.boks_d - r.start > 1:
+                        r.stinty.append(r.boks_d - r.start)
+                    r.postoj, r.start, r.pewny = t - r.boks_t, d, True
+                r.boks_t = None
+        return zjechali
+
+    def _pozycja(self, i, t, kand, pct):
+        stare = self.d.get(i)
+        if stare is None:
+            self.d[i], self.td[i], self.mija[i] = kand, t, {}
+            return
+        # Licznik okrążeń i pozycja potrafią zmienić się w różnych próbkach przy linii mety
+        ocz = stare + (pct - stare % 1 + 0.5) % 1 - 0.5
+        if abs(kand - ocz) > 0.5:
+            if t - self.zly.setdefault(i, t) < 2:
+                kand = ocz
+        else:
+            self.zly.pop(i, None)
+        dd, t0 = kand - stare, self.td[i]
+        if dd > 0.2 or dd < -0.02:
+            self.mija[i] = {}  # teleport, holowanie
+            self.zly.pop(i, None)
+        elif dd > 0:
+            s = self.stal.get(i)
+            if s and s[2] and t0 - s[1] >= 1:
+                self.stal[i] = (stare, t0, False)  # właśnie ruszyło
+            elif s and s[2]:
+                self.stal.pop(i)
+            m = self.mija[i]
+            for b in range(math.floor(stare * PKT) + 1, math.floor(kand * PKT) + 1):
+                m[b % PKT] = (b, t0 + (b / PKT - stare) / dd * (t - t0))
+        elif dd == 0 and not (self.stal.get(i) or (0, 0, False))[2]:
+            self.stal[i] = (stare, t0, True)
+        self.d[i], self.td[i] = kand, t
+
+    def kiedy(self, i, dyst):
+        """Chwila, w której auto i było w punkcie dyst; None, gdy nie wiemy."""
+        m, x = self.mija.get(i) or {}, dyst * PKT
+        b = math.floor(x)
+        a, c = m.get(b % PKT), m.get((b + 1) % PKT)
+        if not a or a[0] != b:
+            return None
+        if c and c[0] == b + 1:
+            kon, tk = b + 1, c[1]
+        else:  # auto jeszcze nie minęło następnego punktu
+            kon, tk = self.d[i] * PKT, self.td[i]
+            if kon <= b or x > kon + 1e-6:
+                return None
+        pocz, tp = b, a[1]
+        s = self.stal.get(i)
+        if s and b <= s[0] * PKT < kon and x > s[0] * PKT:
+            if s[2]:
+                return None
+            pocz, tp = s[0] * PKT, s[1]  # liczymy od ruszenia, nie od wjazdu na stanowisko
+        elif s and b <= s[0] * PKT <= kon:
+            return tp
+        return tp + (x - pocz) / (kon - pocz) * (tk - tp)
+
+    def luka(self, tyl, przod, dyst_przodu):
+        """Ile sekund temu auto z przodu było tam, gdzie teraz jest auto z tyłu."""
+        k = self.kiedy(przod, dyst_przodu)
+        return None if k is None else max(0.0, self.t - k)
+
+    def predkosc(self, i):
+        """Okrążenia na sekundę z ostatniej sekundy ruchu; None, gdy nie wiadomo."""
+        h = self.ruch.get(i)
+        return (h[-1][1] - h[0][1]) / (h[-1][0] - h[0][0]) if h and h[-1][0] - h[0][0] >= .7 else None
+
+    def w_boksie(self, i, co):
+        """(sekundy, czy trwa) dla 'aleja' albo 'boks'; sekundy None, gdy auto jeszcze tam nie było."""
+        r = self.r.get(i)
+        if r is None:
+            return None, False
+        od, ost = r.zegary[co]
+        return (self.t - od, True) if od is not None and od >= 0 else (ost, False)
+
+    def na_oponach(self, i):
+        r = self.r.get(i)
+        return None if r is None else max(0, int(self.d[i] - r.start + 1e-6))
+
+    def dlugosc_stintu(self, i, klasa, zapas):
+        """Przewidywany stint: własna historia auta, potem klasy, na końcu nasz bak."""
+        r = self.r.get(i)
+        if r and r.stinty:
+            return median(r.stinty[-3:])
+        s = [x for j in klasa if j in self.r for x in self.r[j].stinty]
+        return median(s) if s else zapas
