@@ -1,11 +1,8 @@
 {
-"wersja": "1.9.1",
+"wersja": "1.9.2",
 "baza": 1,
 "opis": [
-"Aktualizacje z chmury: program sam powie o nowej wersji, a wgrasz ją jednym przyciskiem",
-"Numery zakrętów na mapie stoją przy swoich łukach",
-"Klik w incydent trafia we właściwy moment powtórki",
-"Mniejsze zużycie procesora"
+"Mała zielona ikonka obok Komend: jest nowa wersja, jeden klik ją wgrywa"
 ],
 "pliki": {
 "__pycache__/ai.cpython-312.pyc": [
@@ -13,7 +10,7 @@
 23872
 ],
 "__pycache__/aktualizacja.cpython-312.pyc": [
-"0db5da9679b7e1792c4fc7314ee06c0b2209cb7951530ef5e424259a03273b82",
+"b2411ab92259e28c74332034a5570d387fd068e57bc48f25c7ceeca74081a7fe",
 16792
 ],
 "__pycache__/boks.cpython-312.pyc": [
@@ -45,8 +42,8 @@
 5731
 ],
 "__pycache__/inzynier.cpython-312.pyc": [
-"1ae7b2b99a4675ecbf6332bc5f5fa6aeb9041603fcd6b0b2e40745dd3a6e20f1",
-230045
+"665c5f33e48c685e705a56e07f298599fa573292cd59600be3a1991959a56810",
+231788
 ],
 "__pycache__/komendy.cpython-312.pyc": [
 "adf3952ab42361ac2ef4ea7d5552389194f9ccfa6092501d9051893708a4709d",
@@ -105,7 +102,7 @@
 14690
 ],
 "aktualizacja.py": [
-"9e30b19250a1c2927b01fa2fbc40d2662ded475e87665b5078696e84126fe370",
+"ea338344c91bbfa3da2c9dbb44186fb02280b84306359485ffdf2fb3533eddd9",
 7522
 ],
 "boks.py": [
@@ -137,8 +134,8 @@
 5045
 ],
 "inzynier.py": [
-"96a2d89a86848eb269a29c884416e950f69b99ee6c6b12b123390e3713769e68",
-121270
+"c3b7635414708ecba6ba8ad5ff97a86e46e797913a29b8a57daeeba914f829c4",
+122240
 ],
 "komendy.py": [
 "88c60a9bd55d22cbeae98d0ead7268ce15562905c3152a7225239dc4822638da",
