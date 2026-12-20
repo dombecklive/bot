@@ -2,10 +2,12 @@
 "wersja": "1.10.3",
 "baza": 1,
 "opis": [
-"Widget Uszkodzenia: nowe rysunki aut, osobne dla każdego typu nadwozia"
+"Treść nie wychodzi już poza okno programu po przesuwaniu",
+"Race Control nie zgłasza wypadku, gdy auto jest odholowane albo zresetowane"
 ],
 "opis_en": [
-"Damage widget: new car drawings for each body type"
+"Content no longer spills out of the app window after dragging",
+"Race Control no longer reports a wreck when a car is towed or reset"
 ],
 "pliki": {
 "__pycache__/ai.cpython-312.pyc": [
