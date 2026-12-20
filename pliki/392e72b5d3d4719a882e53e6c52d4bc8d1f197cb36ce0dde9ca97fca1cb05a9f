@@ -1,0 +1,294 @@
+"""Uszkodzenia mojego auta. Gra nie wysyła swojej mapki uszkodzeń, tylko to, czy auto wymaga naprawy, a czas naprawy dopiero na stanowisku.
+Strefy na rysunku liczymy z siły i kierunku uderzeń, a szacunek czasu z wcześniejszych napraw użytkownika."""
+import json
+import math
+import os
+import threading
+import time
+import traceback
+from collections import deque
+from statistics import median
+
+import irsdk
+
+import glos
+import radar
+
+F = irsdk.Flags
+OBOW, OPCJA = 0x80, 0x100  # EngineWarnings
+STREFY = ("przod", "lp", "lewy", "lt", "tyl", "pt", "prawy", "pp")  # co 45 stopni od przodu w lewo
+PROGI = (.7, 4.0, 9.0)  # m/s nagłej zmiany prędkości: lekkie, średnie, mocne
+PLIK = os.path.join(glos.DANE, "naprawy.json")
+
+
+class Uderzenia:
+    """Wyłapuje uderzenia z przyspieszeń, 360 próbek na sekundę."""
+
+    def __init__(self):
+        self.baza, self.n, self.trwa, self.czeka, self.kod_t, self.trzy = [0.0, 0.0], 0, None, [], -9.0, deque(maxlen=3)
+        self.kurs, self.zgodne = None, 0.0
+
+    def krok(self, t, wzdluz, bok, kod, kurs=None):
+        """Zwraca listę (strefa, siła w m/s). wzdluz: + do przodu, bok: + w lewo, jak w iRacing."""
+        dt = 1 / 60 / max(1, len(wzdluz))
+        # Kurs rośnie w prawo, więc w prawym zakręcie przyspieszenie w lewo jest ujemne. Gdyby gra liczyła odwrotnie, strony zamieniamy
+        if kurs is not None:
+            if self.kurs is not None:
+                d = (kurs - self.kurs + math.pi) % (2 * math.pi) - math.pi
+                if abs(d) < .05:
+                    self.zgodne = max(-50.0, min(50.0, self.zgodne - d * sum(bok) / len(bok)))
+            self.kurs = kurs
+            if self.zgodne < -.5:
+                bok = [-y for y in bok]
+        if kod in (4, 5, 7, 8):  # kontakt ze ścianą albo z autem
+            self.kod_t = t
+        for x, y in zip(wzdluz, bok):
+            self.n += 1
+            self.trzy.append((x, y))  # pojedyncza próbka potrafi skoczyć sama z siebie
+            x, y = sum(q[0] for q in self.trzy) / len(self.trzy), sum(q[1] for q in self.trzy) / len(self.trzy)
+            dx, dy = x - self.baza[0], y - self.baza[1]
+            m = math.hypot(dx, dy)
+            if self.trwa:
+                u = self.trwa
+                if m > 20:
+                    u["dv"][0] += dx * dt
+                    u["dv"][1] += dy * dt
+                u["max"], u["ile"] = max(u["max"], m), u["ile"] + dt
+                u["cicho"] = u["cicho"] + dt if m < 15 else 0
+                if u["cicho"] > .04 or u["ile"] > .6:
+                    self.czeka.append((t, u))
+                    self.trwa = None
+                    self.baza = [x, y]
+            elif m > 25 and self.n > 180:
+                self.trwa = {"dv": [dx * dt, dy * dt], "max": m, "ile": dt, "cicho": 0.0, "od": t}
+            else:
+                k = min(1, dt / .25)
+                self.baza[0] += dx * k
+                self.baza[1] += dy * k
+        w = []
+        for q in list(self.czeka):
+            t1, u = q
+            pewne = u["max"] >= 60 and u["ile"] < .4 or self.kod_t >= u["od"] - .3  # hamowanie trwa dłużej, a krawężniki szarpią słabiej
+            if pewne or t - t1 > .6:
+                self.czeka.remove(q)
+                sila = math.hypot(*u["dv"])
+                if pewne and sila >= .3:
+                    kat = math.degrees(math.atan2(-u["dv"][1], -u["dv"][0]))  # siła pcha auto od uderzonego miejsca
+                    w.append((STREFY[round(kat / 45) % 8], sila))
+        return w
+
+
+class Dane(radar.Zrodlo):
+    def czytaj(self, ir, teraz):
+        if not ir["IsOnTrack"] or ir["IsReplayPlaying"]:
+            return False
+        a, b = ir["LongAccel_ST"] or [ir["LongAccel"] or 0.0], ir["LatAccel_ST"] or [ir["LatAccel"] or 0.0]
+        return ir["SessionTime"] or teraz, list(a), list(b), (ir["PlayerIncidents"] or 0) & 0xFF, ir["YawNorth"]
+
+
+class Szkody:
+    def __init__(self, s):
+        self.s, self.ostatnie, self.blok = s, deque(), threading.Lock()
+        self.watek = None
+        try:
+            with open(PLIK, encoding="utf-8") as f:
+                self.hist = [h for h in json.load(f) if isinstance(h, dict) and h.get("dv")][-60:]
+        except (OSError, ValueError):
+            self.hist = []
+        self.zeruj()
+
+    def zeruj(self):
+        self.strefy, self.postoj = dict.fromkeys(STREFY, 0.0), None
+        self.suma, self.od_czysto, self.fr = 0.0, None, None
+        self.ster, self.roznice, self.plyny, self.ost_plyn = {}, deque(maxlen=12), {}, -9
+        self.ile_uderzen, self.sesja, self.naj = 0, None, (0.0, 0.0)
+
+    def potrzebne(self):
+        u = (self.s.ust.get("panele") or {}).get("szkody") or {}
+        return bool(u.get("okno") or u.get("zakladka"))
+
+    # --- osobny wątek: każda klatka gry ------------------------------------------
+    def pilnuj(self):
+        if self.potrzebne() and not self.watek:
+            self.watek = object()
+            threading.Thread(target=self.petla, args=(self.watek,), daemon=True).start()
+        elif not self.potrzebne():
+            self.watek = None
+
+    def petla(self, ja):
+        zr, u, blad, st = Dane(), Uderzenia(), None, None
+        while self.watek is ja and self.s.dziala:
+            try:
+                k = zr.klatka(time.monotonic())
+                if not k:  # poza autem nie ma czego mierzyć
+                    u = Uderzenia()
+                    time.sleep(.2 if k is False else .02)
+                    continue
+                if k[0] == st:
+                    time.sleep(.004)
+                    continue
+                st = k[0]
+                w = u.krok(*k)
+                if w:
+                    with self.blok:
+                        self.ostatnie.extend(w)
+            except Exception as e:
+                if repr(e) != blad:
+                    blad = repr(e)
+                    print("uszkodzenia:", flush=True)
+                    traceback.print_exc()
+                time.sleep(.5)
+        zr.zamknij()
+
+    # --- wątek silnika -------------------------------------------------------------
+    def krok(self, t):
+        g = self.s.g
+        self.pilnuj()
+        if not self.potrzebne():
+            return
+        ses = (g("SessionUniqueID"), g("SessionNum"))
+        if ses != self.sesja:
+            self.zeruj()
+            self.sesja = ses
+        with self.blok:
+            nowe = list(self.ostatnie)
+            self.ostatnie.clear()
+        for strefa, sila in nowe:
+            self.strefy[strefa] += sila
+            self.suma += sila
+            self.ile_uderzen += 1
+            self.roznice.clear()
+            print(f"uderzenie: {strefa} {sila:.1f} m/s", flush=True)
+        ob, op, w = g("PitRepairLeft", 0) or 0, g("PitOptRepairLeft", 0) or 0, (g("EngineWarnings", 0) or 0) & (OBOW | OPCJA)
+        self.naprawa(t, ob, op)
+        fr = g("FastRepairUsed", 0) or 0
+        if self.fr is not None and fr > self.fr:
+            self.napraw(0)
+        self.fr = fr
+        # Gra nie widzi nic do naprawy, a auto było na stanowisku albo właśnie wróciło na tor po resecie
+        if w or ob > .5 or op > .5 or not g("IsOnTrack") and not self.stanowisko():
+            self.od_czysto = None
+        elif self.od_czysto is None:
+            self.od_czysto = t
+        if self.od_czysto is not None and t - self.od_czysto > 3 and self.suma and self.stanowisko():
+            self.napraw(0)
+        if g("IsOnTrack") and not self.stanowisko():
+            self.kierownica()
+            self.licz_plyny(t)
+
+    def stanowisko(self):
+        g = self.s.g
+        return bool(g("PlayerCarInPitStall")) or (g("CarIdxTrackSurface") or {self.s.ja: 3})[self.s.ja] == 1
+
+    def napraw(self, zostalo):
+        """Po naprawie zostaje tylko ta część uszkodzeń, której nie zdążono naprawić."""
+        self.strefy = {k: v * zostalo for k, v in self.strefy.items()}
+        self.suma *= zostalo
+        self.roznice.clear()
+        if not zostalo:
+            self.ile_uderzen = 0
+
+    def naprawa(self, t, ob, op):
+        p = self.postoj
+        if (ob, op) != (0, 0) and (ob > self.naj[0] + 1 or op > self.naj[1] + 1):  # kiedy i gdzie gra zaczyna podawać czas
+            self.naj = (ob, op)
+            print(f"gra podaje naprawę: {ob:.0f} s i {op:.0f} s, {'stanowisko' if self.stanowisko() else 'poza stanowiskiem'}, uderzenia {self.suma:.1f} m/s", flush=True)
+        if self.stanowisko() and (ob > .5 or op > .5):
+            if p is None:
+                p = self.postoj = {"od": t, "ob": ob, "op": op, "dv": self.suma, "zap": False}
+            if t - p["od"] < 1.5:
+                p["ob"], p["op"] = max(p["ob"], ob), max(p["op"], op)
+            elif not p["zap"]:
+                p["zap"] = True
+                self.zapisz(p)
+            p["zost"] = (ob, op)
+        elif p:  # naprawione do końca albo odjechał wcześniej
+            z, razem = p.get("zost") or (0, 0), p["ob"] + p["op"]
+            self.napraw(0 if sum(z) < 1 else min(1, sum(z) / razem) if razem else 0)
+            self.postoj, self.naj = None, (0.0, 0.0)
+
+    def auto(self):
+        return next((str(d.get("CarPath") or "") for d in (self.s.g("DriverInfo") or {}).get("Drivers", []) if d.get("CarIdx") == self.s.ja), "")
+
+    def zapisz(self, p):
+        if p["dv"] < .5:  # nie widzieliśmy uderzeń, więc nic to nie uczy
+            return
+        self.hist = (self.hist + [{"auto": self.auto(), "dv": round(p["dv"], 2), "ob": round(p["ob"], 1), "op": round(p["op"], 1)}])[-60:]
+        try:
+            with open(PLIK, "w", encoding="utf-8") as f:
+                json.dump(self.hist, f)
+        except OSError as e:
+            print("naprawy:", e, flush=True)
+
+    def szacunek(self):
+        """(od, do, z ilu napraw) w sekundach z podobnych uderzeń; None, gdy jest ich za mało."""
+        if self.suma < .5:
+            return None
+        a = self.auto()
+        for zb in ([h for h in self.hist if h["auto"] == a], self.hist):
+            w = [h["ob"] + h["op"] for h in zb if .5 <= h["dv"] / self.suma <= 2]
+            if len(w) >= 3:
+                w = sorted(w)
+                n = len(w) // 5  # skrajne przypadki nie rozciągają widełek
+                return w[n], w[-1 - n], len(w)
+        return None
+
+    def kierownica(self):
+        """Krzywe zawieszenie widać na prostej: ta sama prosta, a kierownica stoi inaczej niż przed uderzeniem."""
+        g = self.s.g
+        x, v, ob, ac = g("SteeringWheelAngle"), g("Speed", 0), g("YawRate"), g("LatAccel")
+        if x is None or ob is None or ac is None or v < 30 or abs(ob) > .02 or abs(ac) > 1.5:
+            return
+        k, x = int((g("LapDistPct", 0) or 0) * 60), math.degrees(x)
+        if not self.ile_uderzen:
+            self.ster[k] = x if k not in self.ster else self.ster[k] * .9 + x * .1
+        elif k in self.ster and (not self.roznice or self.roznice[-1][0] != k):
+            self.roznice.append((k, x - self.ster[k]))
+
+    def krzywo(self):
+        r = [x for _, x in self.roznice]
+        m = median(r) if len(r) >= 5 else 0
+        return abs(m) if abs(m) >= 1.5 else None
+
+    def licz_plyny(self, t):
+        if t - self.ost_plyn < 1:
+            return
+        self.ost_plyn = t
+        for n in ("OilLevel", "WaterLevel"):
+            x = self.s.g(n)
+            if x:
+                q = self.plyny.setdefault(n, {"wzor": [], "teraz": deque(maxlen=15)})
+                q["teraz"].append(x)
+                if len(q["wzor"]) < 60 and not self.ile_uderzen:
+                    q["wzor"].append(x)
+
+    def wyciek(self):
+        return [n for n, q in self.plyny.items() if len(q["wzor"]) >= 20 and len(q["teraz"]) >= 15 and median(q["teraz"]) < .8 * median(q["wzor"])]
+
+    def widok(self):
+        g = self.s.g
+        if not self.potrzebne() or not g("IsOnTrack") and not self.stanowisko():
+            return {}
+        w, ob, op = g("EngineWarnings", 0) or 0, g("PitRepairLeft", 0) or 0, g("PitOptRepairLeft", 0) or 0
+        kod = "obow" if w & OBOW or ob > .5 or g("SessionFlags", 0) & F.repair else "opcja" if w & OPCJA or op > .5 else "lekkie" if self.suma >= PROGI[0] else ""
+        sil = [n for bit, n in ((0x4, "cisn_ol"), (0x1, "temp_w"), (0x40, "temp_ol"), (0x2, "cisn_pal")) if w & bit and not w & 8 and (g("Speed", 0) or 0) > 10]
+        return {"kod": kod, "strefy": {k: sum(v >= p for p in PROGI) for k, v in self.strefy.items()}, "ob": ob if ob > .5 else None, "op": op if op > .5 else None,
+                "trwa": self.postoj is not None, "szac": self.szacunek() if kod and ob <= .5 and op <= .5 else None, "silnik": sil, "wyciek": self.wyciek(),
+                "krzywo": self.krzywo(), "fast": g("FastRepairAvailable"), "ile": self.ile_uderzen}
+
+
+def spis_zmiennych(ir):
+    """Raz na nową wersję gry zapisuje, jakie dane iRacing w ogóle wysyła. Po tym widać, czy doszło coś o uszkodzeniach."""
+    h = getattr(ir, "_var_headers", None)
+    if not h:
+        return
+    t = "\n".join(sorted(f"{x.name}\t{x.count}\t{x.unit}\t{x.desc}" for x in h))
+    p = os.path.join(glos.DANE, "zmienne.txt")
+    try:
+        with open(p, encoding="utf-8") as f:
+            if f.read() == t:
+                return
+    except OSError:
+        pass
+    with open(p, "w", encoding="utf-8") as f:
+        f.write(t)

@@ -1,0 +1,283 @@
+"""Turns spoken English into a command. No AI, no internet: keywords only. Returns the same command names as the Polish module."""
+import re
+
+JEDN = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen",
+        "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"]
+DZIES = {20: "twenty", 30: "thirty", 40: "forty", 50: "fifty", 60: "sixty", 70: "seventy", 80: "eighty", 90: "ninety", 100: "hundred"}
+PORZ = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh", "twelfth", "thirteenth",
+        "fourteenth", "fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth", "twentieth"]
+WART = {**{w: i for i, w in enumerate(JEDN)}, **{w: i for i, w in DZIES.items()}}
+
+
+def norm(t):
+    t = re.sub(r"['’]", "", t.lower())
+    return re.sub(r"[^a-z0-9 ]+", " ", t)
+
+
+# Everyday, British and misheard words -> the ones the rules know
+POTOCZNE = [(r"\b(no|add|more|auto|the|much) feel\b", r"\1 fuel"), (r"\btyre(s?)\b", r"tire\1"), (r"\blitre(s?)\b", r"liter\1"), (r"\b(windscreen|wind shield|wind screen)\b", "windshield"), (r"\b(petrol|gas|juice)\b", "fuel"),
+            (r"\b(auto fuel|autofuel|auto fueling|automatic fuel(ing)?|automatic refueling|auto refuel(ing)?)\b", "automaticfuel"),
+            (r"\b(top (it |her |me )?(up|off)|fuel (it |her |me )up|fill (it |her |me |the car )?up|fill (it|her)|full tank|tank full|full (of )?fuel|max(imum)? fuel|to the brim|brim (it|her))\b", "fill the tank"),
+            (r"\b(rain tires?|rains|wets|wet weather tires?|wet ones)\b", "wet tires"), (r"\b(slicks?( tires?)?|drys|dries|dry weather tires?)\b", "dry tires"),
+            (r"\bfronts\b", "front tires"), (r"\brears\b", "rear tires"), (r"\blefts\b", "left tires"), (r"\brights\b", "right tires"), (r"\bdrivers? side\b", "left side"), (r"\bpassengers? side\b", "right side"),
+            (r"\btear offs?\b|\btearoffs\b", "tearoff"), (r"\b(box|boxes|boxing|pits|pitting|pitstop)\b", "pit"), (r"\bmeat ball\b", "meatball"), (r"\bin front of me\b", "ahead"), (r"\bin front\b", "ahead"),
+            (r"\bfour tires\b|\ball tires\b|\ball 4( tires)?\b|\ball four( tires)?\b|\b4 tires\b", "all four tires"), (r"\bwheels?\b", "tires")]
+WYPELN = set("a an the my me i im ive is are am be to of for on in at it its this that please hey ok okay now just can could would will you we us our give tell show do does did have has had got "
+             "get some and with up so then next need want let lets right alright buddy mate engineer what whats how much many long when who whos which".split())
+
+
+def potocznie(t):
+    t = " ".join(norm(t).split())
+    for w, z in POTOCZNE:
+        t = re.sub(w, z, t)
+    return t
+
+
+def pewne(t):
+    """True when the sentence is made of known words, so the rules surely got it right."""
+    s = [x for x in potocznie(t).split() if not x.isdigit()]
+    obce = [x for x in s if x not in ZNANE and x not in WYPELN]
+    return not obce or (len(s) >= 5 and len(obce) == 1 and not {"no", "not", "dont"} & set(s))
+
+
+def liczba(t):
+    """'forty five liters' -> 45; None when there's no number."""
+    suma = None
+    for s in norm(t).split():
+        if s.isdigit():
+            return int(s)
+        if s in WART:
+            suma = (suma or 1) * 100 if s == "hundred" else (suma or 0) + WART[s]
+    return suma
+
+
+def numer(t):
+    """Corner number: 'five', 'the fifth' or 'twenty first'."""
+    n = 0
+    for s in norm(t).split():
+        m = re.fullmatch(r"(\d+)(st|nd|rd|th)", s)
+        n += int(m[1]) if m else PORZ.index(s) + 1 + (20 if "twenty" in norm(t).split() else 0) if s in PORZ else 0
+    return n or liczba(t)
+
+
+# Also the list shown in the window and the dictionary for speech recognition
+LISTA = [
+    ("Pit stop", [
+        "add forty liters of fuel", "fill the tank", "fuel to the end", "no fuel", "change all four tires", "left side tires", "right side tires",
+        "front tires only", "rear tires only", "change left front", "change right front", "change left rear", "change right rear", "add right rear",
+        "no left front", "no tires", "wet tires", "dry tires", "windshield tearoff", "no tearoff", "fast repair", "no fast repair", "clear pit stop",
+        "what is set for the pit stop", "when should I pit"]),
+    ("Endurance", ["average fuel usage", "how many laps of fuel do I have", "how many stops left", "how long is my stint", "how much fuel do I need to save",
+                   "one more lap of fuel", "one less lap of fuel", "auto fuel on", "auto fuel off", "change tires and fill the tank"]),
+    ("Overtaking", ["can I pass", "who is ahead", "who is behind", "gap to the leader"]),
+    ("Rivals", ["gaps", "rival tires", "tires of the car ahead", "tires of the car behind", "when will my rivals pit", "when will the car ahead pit", "when will the car behind pit"]),
+    ("Race", ["race status", "what position am I in", "how long is left", "how much fuel do I have", "last lap time", "best lap time", "how is my pace",
+              "how many incidents do I have", "what flag is out", "why do I have a black flag", "how do I serve the penalty", "how are my tires", "do I have any damage", "how long will the repair take"]),
+    ("Coach", ["what am I doing wrong", "where am I losing time", "what should I focus on", "how am I doing in turn five", "coach on", "coach off"]),
+    ("Weather", ["what is the weather", "is it raining", "track temperature", "how is the wind"]),
+    ("Engineer", ["say again", "talk less", "talk more", "only the essentials", "be quiet", "you can talk"]),
+]
+ZAPAS = ["and", "damage", "is the car damaged", "repair time", "gap", "interval", "intervals", "opponent", "opponents", "competitor", "tires", "tire", "new tires", "fresh tires", "fuel", "refuel", "add fuel", "liters", "liter", "gallons", "position", "weather", "forecast", "rain",
+         "gap ahead", "gap behind", "overtake", "flag", "incidents", "pace", "clear the pit stop", "left rear", "right front", "left front", "right rear", "front left", "front right", "rear left", "rear right",
+         "left front and right rear", "pit", "stop", "stops", "pit window", "penalty", "meatball", "leader", "temperature", "wind", "quiet", "repeat", "more", "less", "fuel consumption", "fuel saving",
+         "target", "tire wear", "tire age", "enough", "finish", "end", "to the finish", "remaining", "tread", "also", "corner", "turn", "one more lap", "one less lap", "tear off", "windshield", "repair", "repairs", "everything", "normal", "cancel", "without", "dont change tires", "skip"]
+
+
+def gramatyka():
+    f = [x.lower() for _, g in LISTA for x in g] + ZAPAS + JEDN + list(DZIES.values()) + PORZ
+    f = [x.replace("tearoff", "tear off") for x in f]
+    return list(dict.fromkeys(f + ["engineer", "[unk]"]))
+
+
+ZNANE = {s for f in gramatyka() for x in (f, " ".join(re.sub(w, z, norm(f)) for w, z in POTOCZNE)) for s in norm(x).split()} | {"automaticfuel", "tearoff"}
+
+
+def rozdziel(tekst):
+    """'change tires and fill the tank' -> two commands; otherwise one."""
+    cz = [c for c in re.split(r"\s(?:and|then|plus)\s(?:then\s)?|,\s", tekst) if c.strip()]
+    co = [rozpoznaj(c)[0] for c in cz]
+    # "change left and right tires" is one command, the second would undo the first
+    if len(cz) > 1 and all(co):
+        w = []
+        for c, k in zip(cz, co):
+            if w and k == "opony" and w[-1][1] == "opony":
+                w[-1] = (w[-1][0] + " and " + c, k)
+            else:
+                w.append((c, k))
+        if len(w) > 1:
+            return [c for c, _ in w]
+    return [tekst]
+
+
+RZECZ = {"and", "also", "plus", "then", "tire", "tires", "the", "side", "sides", "both", "on", "only", "please", "left", "right", "front", "rear", "back"}
+
+
+def wybrane_kola(t):
+    """Which wheels were named: 'left front and right rear' -> [lf, rr], 'left side' -> [lf, lr]."""
+    zn = [z for x in t.split() for z in [{"left": "l", "right": "r", "front": "f", "rear": "b", "back": "b"}.get(x)] if z]
+    boki, osie = [z for z in zn if z in "lr"], [z for z in zn if z in "fb"]
+    if not zn:
+        return []
+    if not osie or not boki:
+        pary = [(b, o) for b in (boki or "lr") for o in (osie or "fb")]
+    else:
+        pary, bok, os_, wolny = [], None, None, False
+        for z in zn:
+            if z in "lr":
+                bok, wolny = z, not wolny
+            else:
+                os_, wolny = z, not wolny
+            if not wolny:
+                pary.append((bok, os_))
+        if wolny:  # "left front and rear": the other side stays the same
+            pary.append((bok, os_))
+    return [k for k, p in (("lf", ("l", "f")), ("rf", ("r", "f")), ("lr", ("l", "b")), ("rr", ("r", "b"))) if p in pary]
+
+
+def rozpoznaj(tekst):
+    """Returns (name, parameter) or (None, None)."""
+    t = " " + potocznie(tekst) + " "
+
+    def ma(*rdzenie):
+        return any(" " + r in t for r in rdzenie)
+
+    nie = ma("no ", "not ", "dont ", "without ", "cancel", "remove", "skip", "drop ", "clear ", "leave the", "leave my", "never mind")
+    n = liczba(re.sub(r"\b(fill the tank|all four tires|one more|one less|one extra)\b", " ", t))
+    opony = ma("tire", "compound")
+    akcja = ma("change", "replace", "swap", "take ", "add ", "only", "new ", "fresh", "put ", "give ", "switch")
+    pyta = ma("how ", "what", "which", "when ", "who", "do i ", "did ", "is ", "are ", "why ", "should ", "will ", "where", "much ", "many ")
+    ahead, behind = ma("ahead", "guy ahead"), ma("behind", "chasing", "following me", "catching me")
+    lap, paliwo = ma("lap ", "laps "), ma("fuel", "refuel", "liter", "gallon")
+
+    if ma("say again", "say that again", "say it again", "repeat", "come again", "what did you say", "pardon"):
+        return "powtorz", None
+    if ma("coach", "coaching", "trainer"):
+        if ma("off", "stop", "disable", "no ", "quiet", "mute", "without"):
+            return "trener_wl", False
+        return ("trener_wl", True) if ma("on ", "enable", "start", "activate") else ("trener", None)
+    if ma("talk", "speak", "chat", "essential", "important", "verbos", "you can talk", "unmute"):
+        if ma("less", "quieter", "not so much", "too much"):
+            return "rozmowa", ("o", -1)
+        if ma("more"):
+            return "rozmowa", ("o", 1)
+        if ma("essential", "important"):
+            return "rozmowa", 1
+        if ma("normal"):
+            return "rozmowa", 2
+        if ma("everything", "full"):
+            return "rozmowa", 3
+        return "cisza", bool(nie or ma("stop "))
+    if ma("quiet", "silence", "silent", "shut up", "hush", "mute", "leave me alone"):
+        return "cisza", True
+    kola = wybrane_kola(re.sub(r" (laps?|fuel|time|minutes?|stops?|is|are|long|right now) (left|right) ", " ", t))
+    if kola and not pyta and not paliwo and not lap and not ma("car ", "cars ", "rival", "opponent", "gap", "time ", "minute", "turn ", "corner", "wear", "right now") and (
+            akcja or opony or nie or all(x in RZECZ for x in t.split())):
+        if nie:
+            return "opony_usun", kola
+        return ("opony_dodaj" if ma("add ", "also", "plus") else "opony"), kola
+    if (ma("turn ", "corner") or re.search(r" t ?\d", t)) and not ma("turn on", "turn off"):
+        n = numer(re.sub(r" t(\d)", r" \1", t))
+        return ("zakret", n) if n else ("trener", None)
+    if ma("damage") or ma("repair") and ma("long", "much", "take", "time", "last"):
+        return "szkody", None
+    if ma("penalt", "black flag", "meatball", "stop and go", "drive through") or (ma("why ", "what for", "reason") and ma("flag")):
+        return "kara", None
+    if ma("doing wrong", "losing time", "lose time", "lose the most", "improve", "focus", "slow ", "go faster") and not ma("leader", "ahead", "behind", "position", "slow down"):
+        return "trener", None
+    if ma("automaticfuel"):
+        return "auto_paliwo", not ma("off", "disable", "no ", "stop ", "without", "cancel")
+    ile = -1 if ma("less", "fewer") else 1 if ma("more", "extra", "another", "additional") else 0
+    if lap and ile and not pyta:
+        return "tankuj_okr", (n or 1) * ile
+    if n and ile and ma("liter", "gallon"):
+        return "tankuj_lit", round(n * (3.785 if ma("gallon") else 1)) * ile
+    if ma("rival", "opponent", "competitor", "car ", "cars ", "guy ", "they ", "their ", "his ", "he ") and (
+            ahead or behind or ma("rival", "opponent", "competitor", "they ", "their ", "his ", "he ")) and not ma("gap", "interval", "far"):
+        kto = "przod" if ahead else "tyl" if behind else None
+        if opony:
+            return "rywal_opony", kto
+        if ma("pit", "stop", "come in", "coming in"):
+            return "rywal_zjazd", kto
+    if ma("gap", "interval", "delta", "far "):
+        return ("lider" if ma("leader", "lead ", "first") else "przod" if ahead else "tyl" if behind else "interwaly"), None
+    if ma("save", "saving", "target", "lift and coast"):
+        return "oszczedzanie", None
+    if ma("usage", "consumption", "burn", "using", "per lap") or (ma("average") and paliwo):
+        return "spalanie", None
+    if ma("stops ", "pit stops") and ma("how ", "many", "more", "left", "remaining", "number") or ma("how many pit", "how many times"):
+        return "postoje", None
+    if ma("stint") or opony and ma("old ", "age", "laps "):
+        return "stint", None
+    if paliwo and pyta and not nie or ma("enough", "make it to the", "can i make it", "last to the", "can i finish"):
+        return "ile_paliwa", None
+    if ma("when ", "should i ", "window", "what lap", "which lap") and ma("pit", "stop", "come in", "window"):
+        return "kiedy_pit", None
+    if ma("what", "read ", "show ", "is set", "selected") and ma("pit", "service", "selected"):
+        return "stan_pit", None
+    if ma("windshield", "tearoff", "visor"):
+        return "szyba", not nie
+    if ma("repair"):
+        return "naprawa", not nie
+    if ma("clear", "cancel", "reset", "delete") and ma("pit", "service", "stop ", "everything", "all ") and not opony and not paliwo:
+        return "pit_kasuj", None
+    if ma("fill the tank"):
+        return ("paliwo_kasuj", None) if nie else ("tankuj", "pelny")
+    if paliwo:
+        if nie:
+            return "paliwo_kasuj", None
+        if n:
+            return "tankuj", round(n * 3.785) if ma("gallon") else n
+        if ma("end ", "finish", "to the flag", "checkered"):
+            return "tankuj", "koniec"
+        if akcja or ma("refuel", "more"):
+            return "tankuj", None
+        return "ile_paliwa", None
+    if ma("tread"):
+        return "stan_opon", None
+    if opony:
+        if nie:
+            return "opony", []
+        if ma("wear", "condition", "state", "how ", "left", "worn", "life"):
+            return "stan_opon", None
+        if ma("wet tire"):
+            return "mieszanka", "wet"
+        if ma("dry tire"):
+            return "mieszanka", "dry"
+        if pyta and not akcja:
+            return "stan_opon", None
+        return ("opony_dodaj" if ma("add ", "also") else "opony"), ["lf", "rf", "lr", "rr"]
+    if ma("pass ", "passing", "overtak", "attack", "make a move"):
+        return "wyprzedzanie", None
+    if ma("leader", "leading", "lead ", "who is first"):
+        return "lider", None
+    if ahead:
+        return "przod", None
+    if behind:
+        return "tyl", None
+    if ma("incident", "off track", "how many x", "0x"):
+        return "incydenty", None
+    if ma("status", "update", "report", "race summary"):
+        return "status", None
+    if ma("position", "place ", "where am i", "what p ", "standing", "ranking"):
+        return "pozycja", None
+    if ma("best", "fastest"):
+        return "najlepsze", None
+    if ma("last lap", "lap time", "previous lap", "last time"):
+        return "ostatnie", None
+    if ma("pace", "how am i doing"):
+        return "tempo", None
+    if ma("flag"):
+        return "flaga", None
+    if ma("temperature", "temp ", "temps", "how hot", "how warm", "degrees"):
+        return "temperatura", None
+    if ma("wind ", "windy"):
+        return "wiatr", None
+    if ma("weather", "forecast", "conditions"):
+        return "pogoda", None
+    if ma("rain", "wet", "dry "):
+        return "deszcz", None
+    if ma("left ", "remaining", "to go", "how long", "end ", "finish"):
+        return "do_konca", None
+    if pyta and ma("pit"):
+        return "kiedy_pit", None
+    return None, None
