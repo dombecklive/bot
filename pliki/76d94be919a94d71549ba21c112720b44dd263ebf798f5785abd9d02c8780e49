@@ -1,0 +1,231 @@
+"""Własne rysunki aut z góry do widgetu uszkodzeń: sześć typów nadwozia, dobieranych do auta. Pole 100 na 200, przód u góry."""
+import re
+
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QLinearGradient, QPainterPath, QPen, QRadialGradient, QTransform
+
+# Kolejność ma znaczenie: pierwszy pasujący wygrywa
+TYPY = (("proto", r"gtp|lmdh|lmp|hypercar|499p|valkyrie ?amr|arx-?0?6|963|v-?series|p217|jsp3|p320|radical|sr8|sr10|norma|hpd|c7 ?daytona|rt2000|\b919|\br18|hybrid ?v8"),
+        ("formula", r"formula|\bf1\b|\bf3\b|\bf4\b|indy|ir-?18|dw-?12|dallara ?f|dallaraf|il-?15|ir-?0[1-5]|sf-?23|super ?formula|skip ?barber|ff1600|usf|pro ?2000|\bw1[23]\b|mercedesw1|sprint|midget|silver ?crown|mp4|fw31|lotus ?(49|79)|vee|caterham"),
+        ("truck", r"truck|tundra|silverado|f-?150|ram ?\d|pro ?[24]\b"),
+        ("stock", r"stock ?car|nascar|next ?gen|xfinity|arca|late ?model|latemodel|modified|legends|street ?stock|ministock|mini ?stock|impala|monte ?carlo|buick|supercar|v8sc|gen-?[67]|camry|o.?reilly"),
+        ("gt", r"gt3|gt4|gte|gt2|gt1|cup|challenge|r8 ?lms|vantage|corvette|296|488|458|720s|570s|650s|huracan|nsx|m4|m8|ford ?gt|viper|porsche|911|992|991|amg"))
+
+
+def typ(auto):
+    """Rodzaj nadwozia po nazwie auta z gry; nieznane dostaje zwykłe coupé."""
+    t = str(auto or "").lower()
+    if re.search(r"mx-?5|gr86|clio|m2|civic|elantra|veloster|tcr|rs3|jetta|beetle|golf|fiesta|solstice|kia|mini\b", t) and "stock" not in t and "gt3" not in t:
+        return "coupe"
+    return next((n for n, w in TYPY if re.search(w, t)), "coupe")
+
+
+def polowa(*k):
+    """Obrys z lewej połowy: punkt startowy, potem (x, y) albo (x1, y1, x2, y2, x, y). Prawa strona to lustro."""
+    l = QPainterPath(QPointF(*k[0]))
+    for q in k[1:]:
+        if len(q) == 2:
+            l.lineTo(*q)
+        else:
+            l.cubicTo(*q)
+    r = QTransform(-1, 0, 0, 1, 100, 0).map(l).toReversed()
+    l.connectPath(r)
+    l.closeSubpath()
+    return l
+
+
+def obie(fn):
+    """Ten sam kształt po lewej i po prawej."""
+    l = fn()
+    w = QPainterPath(l)
+    w.addPath(QTransform(-1, 0, 0, 1, 100, 0).map(l))
+    return w
+
+
+def zaokr(x, y, w, h, r):
+    p = QPainterPath()
+    p.addRoundedRect(QRectF(x, y, w, h), r, r)
+    return p
+
+
+def linia(*k):
+    p = QPainterPath(QPointF(*k[0]))
+    for q in k[1:]:
+        p.lineTo(*q) if len(q) == 2 else p.cubicTo(*q)
+    return p
+
+
+def razem(*a):
+    w = QPainterPath()
+    for x in a:
+        w = w.united(x)
+    return w
+
+
+def budowa():
+    """typ -> obrys (dostaje kolory uszkodzeń), koła, szyby, linie blach, światła, kabina (środek bez koloru), podział stref (y przodu, y tyłu, x boku)."""
+    n = {}
+    n["gt"] = {
+        "lusterka": [obie(lambda: linia((8, 80), (15, 76), (18, 79), (17, 82), (9, 84), (8, 80)))],
+        "obrys": razem(polowa((50, 7), (34, 7, 24, 9, 17, 14), (11, 19, 9, 27, 8.5, 38), (8, 48, 9, 55, 12, 62), (13.5, 72, 13.5, 100, 12.5, 118), (8.5, 126, 7.5, 136, 8, 150), (8.5, 166, 10, 176, 14, 181), (24, 185, 38, 186, 50, 186)),
+                       zaokr(13, 4, 74, 6, 2.5), zaokr(10, 186, 80, 8, 2)),
+        "kola": ((6.5, 27, 8, 26), (5.5, 136, 9.5, 29)),
+        "szyby": [polowa((50, 70), (36, 70, 29, 72, 24, 77), (27, 92), (36, 89, 43, 88.5, 50, 88.5)), polowa((50, 141), (40, 141, 33, 140, 28, 138), (31, 152), (38, 155, 44, 155.5, 50, 155.5)),
+                  obie(lambda: linia((20, 82), (24.5, 96), (25, 112), (20.5, 115), (19, 98, 19, 90, 20, 82)))],
+        "kabina": polowa((50, 68), (35, 68, 27, 71, 22, 76), (18, 90, 18, 122, 23, 140), (30, 156, 40, 157, 50, 157)),
+        "linie": [obie(lambda: linia((24, 12), (27, 30, 27, 50, 24, 74))), obie(lambda: linia((33, 30), (38, 26, 44, 25, 50, 25))), obie(lambda: linia((34, 37), (39, 34, 44, 33, 50, 33))), obie(lambda: linia((13, 66), (22, 78))),
+                  obie(lambda: linia((13, 116), (22, 126))), obie(lambda: linia((28, 92), (27, 110, 27, 124, 30, 138))), obie(lambda: linia((24, 144), (20, 160, 19, 172, 20, 182))), obie(lambda: linia((36, 164), (36, 180))), obie(lambda: linia((44, 164), (44, 180))),
+                  obie(lambda: linia((30, 181), (30, 188)))],
+        "swiatla": [obie(lambda: linia((15, 19), (20, 14, 24, 13, 27, 13), (24, 20, 20, 25, 13, 30), (15, 19))), obie(lambda: zaokr(14, 178, 16, 3, 1.5))], "podzial": (62, 128, 30)}
+    n["coupe"] = {
+        "lusterka": [obie(lambda: linia((9, 84), (16, 80), (19, 83), (18, 86), (10, 88), (9, 84)))],
+        "obrys": polowa((50, 8), (36, 8, 26, 11, 20, 17), (15, 24, 13.5, 34, 13, 46), (12.5, 58, 14, 66, 14.5, 74), (15, 96, 15, 108, 14, 124), (12.5, 136, 12.5, 150, 14, 164), (16, 178, 22, 186, 30, 189), (38, 191, 44, 191.5, 50, 191.5)),
+        "kola": ((11, 31, 7, 25), (11, 139, 7, 25)),
+        "szyby": [polowa((50, 70), (38, 70, 29, 73, 23, 79), (28, 95), (36, 91, 43, 90.5, 50, 90.5)), polowa((50, 147), (40, 147, 33, 146, 28, 143), (25, 157), (33, 162, 42, 163.5, 50, 163.5)),
+                  obie(lambda: linia((20.5, 85), (25.5, 98), (26, 118), (21, 121), (19.5, 104, 19.5, 94, 20.5, 85))), obie(lambda: linia((21.5, 125), (26, 122), (26.5, 138), (23.5, 146), (22, 138, 21.5, 132, 21.5, 125)))],
+        "kabina": polowa((50, 68), (36, 68, 27, 72, 21.5, 78), (18.5, 94, 18.5, 130, 22, 150), (28, 163, 40, 165.5, 50, 165.5)),
+        "linie": [obie(lambda: linia((24, 16), (27, 34, 27, 52, 22, 76))), obie(lambda: linia((38, 20), (39, 40, 38, 56, 36, 68))), obie(lambda: linia((29, 97), (28, 112, 28, 130, 30, 142))), obie(lambda: linia((15, 76), (21, 84))), obie(lambda: linia((14.5, 122), (21, 122))),
+                  obie(lambda: linia((24, 160), (25, 170, 27, 180, 31, 187))), linia((31, 176), (42, 179, 58, 179, 69, 176))],
+        "swiatla": [obie(lambda: linia((18, 24), (22, 17, 28, 14, 32, 14), (30, 21, 24, 27, 16, 32), (18, 24))), obie(lambda: linia((17, 176), (21, 183, 26, 186, 33, 188), (30, 182, 24, 176, 17, 170), (17, 176)))], "podzial": (64, 132, 32)}
+    n["stock"] = {
+        "lusterka": [obie(lambda: linia((8, 86), (15, 82), (18, 85), (17, 88), (9, 90), (8, 86)))],
+        "obrys": razem(polowa((50, 6), (36, 6, 24, 8, 17, 12), (12, 17, 11, 26, 11, 38), (11, 54, 12.5, 64, 12.5, 76), (12.5, 100, 12.5, 110, 12, 126), (11, 142, 11, 160, 12.5, 174), (14, 186, 20, 190, 28, 191.5), (38, 192.5, 44, 193, 50, 193)), zaokr(17, 186, 66, 8, 1.5)),
+        "kola": ((9, 30, 7.5, 26), (9, 141, 7.5, 26)),
+        "szyby": [polowa((50, 74), (38, 74, 28, 76, 22, 80), (27, 97), (36, 94, 43, 93.5, 50, 93.5)), polowa((50, 139), (40, 139, 33, 138.5, 28, 137), (24, 154), (33, 158, 42, 159, 50, 159)),
+                  obie(lambda: linia((18.5, 86), (24.5, 100), (25, 120), (19.5, 123), (18, 106, 18, 96, 18.5, 86)))],
+        "kabina": polowa((50, 72), (36, 72, 26, 75, 20, 79), (16.5, 96, 16.5, 130, 21, 148), (26, 159, 40, 161, 50, 161)),
+        "linie": [obie(lambda: linia((24, 10), (28, 34, 28, 54, 23, 78))), obie(lambda: linia((37, 14), (40, 34, 39, 56, 36, 72))), linia((30, 12), (40, 10, 60, 10, 70, 12)), obie(lambda: linia((29, 98), (28, 112, 28, 124, 30, 136))), obie(lambda: linia((38, 100), (38, 118), (44, 118), (44, 100), (38, 100))),
+                  obie(lambda: linia((23, 160), (24, 174, 24, 182, 24, 187))), obie(lambda: linia((13, 80), (19, 86)))],
+        "swiatla": [obie(lambda: linia((15, 20), (18, 14, 24, 11, 29, 10), (26, 17, 21, 21, 13, 25), (15, 20))), obie(lambda: zaokr(15, 182, 15, 3, 1.5))], "podzial": (68, 134, 31)}
+    n["truck"] = {
+        "lusterka": [obie(lambda: linia((8, 82), (15, 78), (18, 81), (17, 84), (9, 86), (8, 82)))],
+        "obrys": razem(polowa((50, 6), (34, 6, 24, 8, 17, 12), (12, 18, 11.5, 28, 11.5, 40), (11.5, 60, 12.5, 70, 12.5, 80), (12.5, 110), (11.5, 112), (11.5, 188), (14, 192, 20, 193, 28, 193), (50, 193))),
+        "kola": ((9.5, 29, 7.5, 27), (9.5, 141, 7.5, 27)),
+        "szyby": [polowa((50, 70), (38, 70, 28, 72, 22, 76), (27, 91), (36, 88, 43, 87.5, 50, 87.5)), polowa((50, 107), (40, 107, 33, 107, 28, 106.5), (27, 112), (36, 113, 43, 113, 50, 113)),
+                  obie(lambda: linia((19, 82), (24.5, 94), (25, 106), (19.5, 109), (18.5, 98, 18.5, 90, 19, 82)))],
+        "kabina": polowa((50, 68), (36, 68, 26, 71, 20, 75), (16.5, 88, 16.5, 104, 18, 115), (50, 115)),
+        "linie": [obie(lambda: linia((24, 10), (28, 32, 28, 50, 23, 74))), obie(lambda: linia((37, 14), (40, 32, 39, 52, 36, 68))), linia((17, 119), (83, 119), (83, 186), (17, 186), (17, 119)), linia((17, 141), (83, 141)), linia((17, 163), (83, 163)), linia((30, 12), (40, 10, 60, 10, 70, 12))],
+        "swiatla": [obie(lambda: linia((15, 20), (18, 14, 24, 11, 30, 10), (26, 17, 21, 21, 13, 25), (15, 20))), obie(lambda: zaokr(13, 187.5, 13, 3, 1.5))], "podzial": (66, 130, 31)}
+    n["proto"] = {
+        "obrys": razem(polowa((50, 3), (42, 3, 35, 5, 30, 8), (22, 9, 14, 12, 11, 18), (8, 26, 7.5, 40, 9, 52), (11, 60, 15, 64, 17, 72), (18, 86, 16, 98, 12, 108), (8, 118, 7, 132, 7, 148), (7, 164, 8, 176, 11, 182), (22, 185, 38, 185, 50, 185)), zaokr(8, 185, 84, 9, 2)),
+        "kola": ((7, 22, 8.5, 27), (6, 138, 9.5, 30)),
+        "szyby": [polowa((50, 60), (42, 60, 36, 63, 33, 70), (32, 78, 31.5, 82, 32, 88), (37, 82, 43, 80, 50, 80)), obie(lambda: linia((31.5, 92), (36, 88), (37, 106), (33, 112), (31, 104, 31, 98, 31.5, 92)))],
+        "kabina": polowa((50, 58), (40, 58, 34, 62, 31, 70), (28, 86, 28.5, 104, 33, 120), (38, 134, 44, 140, 50, 142)),
+        "linie": [obie(lambda: linia((30, 8), (29, 26, 27, 44, 25, 58), (24, 70, 26, 80, 29, 86))), obie(lambda: linia((39, 6), (38, 26, 37, 44, 36, 60))), obie(lambda: linia((27, 34), (36, 32, 44, 31, 50, 31))), obie(lambda: linia((17, 74), (28, 84))), obie(lambda: linia((14, 106), (22, 112, 25, 130, 25, 182))),
+                  linia((49, 120), (49, 190), (51, 190), (51, 120), (49, 120)), obie(lambda: linia((32, 128), (34, 150, 35, 168, 35, 184))), obie(lambda: linia((29, 183), (29, 192)))],
+        "swiatla": [obie(lambda: linia((13, 20), (16, 15, 20, 13, 24, 12.5), (22, 22, 18, 30, 12, 34), (13, 20))), obie(lambda: zaokr(11, 179, 13, 3, 1.5))], "podzial": (58, 124, 30)}
+    sk = obie(lambda: zaokr(6, 2, 4, 17, 1.5))
+    n["formula"] = {
+        "obrys": razem(polowa((50, 5), (46.5, 5, 45, 8, 44.5, 14), (43, 34, 41, 52, 39.5, 64), (30, 66, 24, 70, 23, 78), (22, 92, 24, 112, 29, 126), (35, 140, 41, 154, 43, 172), (44, 180), (50, 180)),
+                       polowa((50, 9), (36, 9, 20, 7, 8, 5), (8, 13), (22, 17, 34, 18, 50, 18)), sk, zaokr(20, 178, 60, 12, 2), obie(lambda: zaokr(18, 174, 4, 19, 1.5))),
+        "kola": ((8, 34, 14, 28), (6, 140, 17, 31)),
+        "szyby": [polowa((50, 80), (45, 80, 42.5, 84, 42, 92), (42, 100, 44.5, 105, 50, 105)), obie(lambda: linia((48.6, 74), (41.5, 80, 40.2, 90, 41.5, 103), (43.2, 102), (42.2, 91, 43.5, 82, 50, 77), (50, 74), (48.6, 74)))],
+        "kabina": polowa((50, 72), (43, 72, 39.5, 78, 39, 90), (39, 108, 42, 122, 45, 140), (50, 142)),
+        "linie": [obie(lambda: linia((22, 46), (43, 40))), obie(lambda: linia((22, 50), (41, 58))), obie(lambda: linia((23, 152), (40, 146))), obie(lambda: linia((23, 158), (42, 162))), linia((50, 74), (50, 82)), obie(lambda: linia((50, 76), (43, 78, 40, 86, 40, 96))), linia((47, 108), (49, 130, 49, 150, 49, 178)),
+                  linia((53, 108), (51, 130, 51, 150, 51, 178)), obie(lambda: linia((26, 80), (32, 76, 36, 76, 38.5, 78))), obie(lambda: linia((10, 11), (26, 13, 36, 13.5, 45, 13.5))), linia((21, 184), (79, 184))],
+        "swiatla": [], "podzial": (60, 130, 38)}
+    return n
+
+
+_N, _ZL = {}, {}
+
+
+def ksztalt(t):
+    if not _N:
+        _N.update(budowa())
+    return _N[t if t in _N else "coupe"]
+
+
+def strefy(t):
+    """Osiem stref: obrys auta przecięty podziałem, bez kabiny."""
+    t = t if t in ("gt", "coupe", "stock", "truck", "proto", "formula") else "coupe"
+    if t not in _ZL:
+        k = ksztalt(t)
+        a, b, c = k["podzial"]
+        # Szwy stref biegną ukośnie jak podziały blach: maska zwęża się ku szybie, a pokrywa tyłu rozszerza
+        m, d = (a + b) / 2, 100 - c
+        pola = {"przod": ((c + 3, -5), (d - 3, -5), (d + 1, a), (d + 1, m), (c - 1, m), (c - 1, a)), "tyl": ((c - 1, m), (d + 1, m), (d + 1, b), (d - 3, 205), (c + 3, 205), (c - 1, b)),
+                "lp": ((-5, -5), (c + 3, -5), (c - 1, a), (-5, a + 7)), "pp": ((105, -5), (d - 3, -5), (d + 1, a), (105, a + 7)),
+                "lewy": ((-5, a + 7), (c - 1, a), (c - 1, b), (-5, b - 7)), "prawy": ((105, a + 7), (d + 1, a), (d + 1, b), (105, b - 7)),
+                "lt": ((-5, b - 7), (c - 1, b), (c + 3, 205), (-5, 205)), "pt": ((105, b - 7), (d + 1, b), (d - 3, 205), (105, 205))}
+        w = {}
+        for n, q in pola.items():
+            p = QPainterPath()
+            p.addPolygon([QPointF(*x) for x in q])
+            p.closeSubpath()
+            w[n] = k["obrys"].intersected(p).subtracted(k["kabina"])
+        _ZL[t] = w
+    return _ZL[t]
+
+
+OGNISKA = {"przod": (50, 2), "lp": (8, 12), "pp": (92, 12), "lewy": (6, 95), "prawy": (94, 95), "lt": (8, 186), "pt": (92, 186), "tyl": (50, 196)}  # skąd przyszło uderzenie
+BARWY = ("#3fae5a", "#ffcc00", "#ff8a1f", "#ff4d4d")
+
+
+def rysuj(p, t, poziomy, jest=True):
+    """Auto w polu 100 na 200. poziomy: strefa -> 0 do 3."""
+    k = ksztalt(t)
+    p.setPen(Qt.NoPen)
+    for o in (4, 2.5, 1.2):  # miękki cień
+        p.setBrush(QColor(0, 0, 0, 34))
+        p.drawPath(k["obrys"].translated(0, o))
+    p.setPen(QPen(QColor("#0c0c0f"), .8))
+    for x, y, w, h in k["kola"]:
+        for xx in (x, 100 - x - w):
+            g = QLinearGradient(xx, 0, xx + w, 0)
+            g.setColorAt(0, QColor("#26262b")), g.setColorAt(.5, QColor("#4a4a52")), g.setColorAt(1, QColor("#26262b"))
+            p.setBrush(g)
+            p.drawRoundedRect(QRectF(xx, y, w, h), 2.2, 2.2)
+    p.setBrush(QColor("#3a3d45"))
+    for s in k.get("lusterka", []):
+        p.drawPath(s)
+    g = QLinearGradient(0, 0, 100, 0)  # lakier: jaśniejszy środek daje wrażenie bryły
+    for a, c in ((0, "#1f2126"), (.25, "#3a3d45"), (.5, "#4b4f59"), (.75, "#3a3d45"), (1, "#1f2126")):
+        g.setColorAt(a, QColor(c))
+    p.setPen(Qt.NoPen)
+    p.setBrush(g)
+    p.drawPath(k["obrys"])
+    for n, s in strefy(t).items():
+        u = max(0, min(3, int(poziomy.get(n) or 0)))
+        if not u:
+            kol = QColor(BARWY[0] if jest else "#85858c")
+            kol.setAlphaF(.17 if jest else .08)
+            p.fillPath(s, kol)
+            continue
+        g = QRadialGradient(QPointF(*OGNISKA[n]), 70)  # najmocniej tam, gdzie uderzyło
+        for x, a in ((0, 1), (.45, .82), (1, .42)):
+            kol = QColor(BARWY[u])
+            kol.setAlphaF(a)
+            g.setColorAt(x, kol)
+        p.fillPath(s, g)
+    p.setPen(QPen(QColor("#15161a"), 1.1))
+    p.setBrush(Qt.NoBrush)
+    for s in strefy(t).values():
+        p.drawPath(s)
+    p.setBrush(Qt.NoBrush)
+    p.setPen(QPen(QColor(0, 0, 0, 120), .9, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    for l in k["linie"]:
+        p.drawPath(l)
+        p.save()  # jasna krawędź obok ciemnej: blacha wygląda na wytłoczoną
+        p.setPen(QPen(QColor(255, 255, 255, 38), .6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.translate(.8, .5)
+        p.drawPath(l)
+        p.restore()
+    g = QLinearGradient(0, 60, 0, 165)
+    g.setColorAt(0, QColor("#4a5464")), g.setColorAt(1, QColor("#31343c"))
+    p.setPen(QPen(QColor(0, 0, 0, 110), .8))
+    p.setBrush(g)
+    p.drawPath(k["kabina"])
+    g = QLinearGradient(20, 60, 80, 165)
+    g.setColorAt(0, QColor("#1d2836")), g.setColorAt(.45, QColor("#0d1117")), g.setColorAt(1, QColor("#1a2230"))
+    p.setPen(QPen(QColor("#6d7a8c"), .7))
+    p.setBrush(g)
+    for s in k["szyby"]:
+        p.drawPath(s)
+    p.setPen(Qt.NoPen)
+    for n, s in enumerate(k["swiatla"]):
+        p.setBrush(QColor(230, 240, 255, 150) if n == 0 else QColor(255, 70, 70, 170))
+        p.drawPath(s)
+    p.setBrush(Qt.NoBrush)  # obrys w kolorze uszkodzenia, żeby strefa była czytelna też w małym oknie
+    p.setPen(QPen(QColor("#aab0bd"), 1.1, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    p.drawPath(k["obrys"])

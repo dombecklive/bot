@@ -1,13 +1,11 @@
 {
-"wersja": "1.10.2",
+"wersja": "1.10.3",
 "baza": 1,
 "opis": [
-"Nowy widget Uszkodzenia: strefy uderzeń, stan auta i czas naprawy",
-"Zapytaj inżyniera: jakie uszkodzenia"
+"Widget Uszkodzenia: nowe rysunki aut, osobne dla każdego typu nadwozia"
 ],
 "opis_en": [
-"New Damage widget: impact zones, car health and repair time",
-"Ask your engineer: do I have any damage"
+"Damage widget: new car drawings for each body type"
 ],
 "pliki": {
 "__pycache__/ai.cpython-312.pyc": [
@@ -15,7 +13,7 @@
 23872
 ],
 "__pycache__/aktualizacja.cpython-312.pyc": [
-"e2a36f7ecc78666b4ae7a221422cda034e123e4f4a9b0055e585d318e4f8ddfc",
+"f1e7eee81b3b73dbb79dcbda977d879f4b80d20e980c2479d0cdf87a3a185c55",
 17008
 ],
 "__pycache__/boks.cpython-312.pyc": [
@@ -66,6 +64,10 @@
 "3487bfe935ccf673841efa4dd3f505abf6248abc3435e31a959cd2334d279344",
 10551
 ],
+"__pycache__/nadwozia.cpython-312.pyc": [
+"e49c498a2017491a3113a705b02a8dab71f12c2f3ad9f98c7d379f52aee88b32",
+33556
+],
 "__pycache__/numery.cpython-312.pyc": [
 "0f6cc0504403ab54c2c4536fe989327c34d8c05060ed3101b8686d52df2d2a3a",
 15226
@@ -75,8 +77,8 @@
 2818
 ],
 "__pycache__/panele.cpython-312.pyc": [
-"9b1e8c1cd3f4b95b2b6bffbd96384808edc3ea955033fa6a573fb826494e1386",
-206927
+"cd2377f199efd8635086ca458ec2157eabc074baf2b07bfdedcfb0e0332b2eb0",
+205181
 ],
 "__pycache__/przycisk.cpython-312.pyc": [
 "fa4cd87ebc6b18bd26d2c9968f586fc08181c606b4621f8b7b2b545c060c0c18",
@@ -99,8 +101,8 @@
 4858
 ],
 "__pycache__/szkody.cpython-312.pyc": [
-"ee959488249a868fa9472c679b528e608bf00f79cb6d9882bfc94954395ad17b",
-24789
+"ad41ce5e38724c37c97ef05b6b8cf3ba4b31341f3c447594a2bf01213be268fb",
+25734
 ],
 "__pycache__/tor.cpython-312.pyc": [
 "322c4f6b533585a4521d74ae2b8b9a48114949a3d5efaa3bcb7c01304230b0c8",
@@ -115,7 +117,7 @@
 14690
 ],
 "aktualizacja.py": [
-"4b64420e8a28781c35501d30c2ebbce9ddb527a174ac0be9b6d1bd13192d8905",
+"e4eb2f4a743345574a300b603fabce9764c89fb37a56b0ee285f72e4261149f3",
 7625
 ],
 "boks.py": [
@@ -139,7 +141,7 @@
 23654
 ],
 "en/__pycache__/aktualizacja.cpython-312.pyc": [
-"83f097f4e8ad7d7e85dcf46f4f3f4f0d09601ea568c449dd4aacd9d555aff6fa",
+"e99f2008b866aec57ddbdc98f20d75214447993ff35c419b80e884378e208088",
 17150
 ],
 "en/__pycache__/boks.cpython-312.pyc": [
@@ -190,6 +192,10 @@
 "ab9789ff36db2391cbcb722b03e2d03696b7023c18785172046456555b2270d6",
 10618
 ],
+"en/__pycache__/nadwozia.cpython-312.pyc": [
+"1df802728a0cdb183cc13c6e0020401b233e6c2cf44108f29fd699cd848cf6f1",
+33559
+],
 "en/__pycache__/numery.cpython-312.pyc": [
 "af4720df88e1d6e352e189dae2076e720ee23f919d89ab87428e5b74dc062d89",
 15292
@@ -199,8 +205,8 @@
 2821
 ],
 "en/__pycache__/panele.cpython-312.pyc": [
-"bec069aae689f237077fefa5592e60228d07449838e4d349c5bc2417cfe9b122",
-205990
+"83bfd1f0190438e6e2121ff51b985844d02c1bf524dcd93944b336119050613c",
+204244
 ],
 "en/__pycache__/przycisk.cpython-312.pyc": [
 "a8bf4af20ffcf0f4da1b86845d11e8754624349b4602cfe3611cbb4423a74802",
@@ -223,8 +229,8 @@
 4282
 ],
 "en/__pycache__/szkody.cpython-312.pyc": [
-"f792e9db801b32d5537f4cd46e6384bda917c8f87ab7ded5013f253faf092ff2",
-24789
+"601504d40b72e620188d745043075336ffb945dfa296229937e696d3a23d7584",
+25734
 ],
 "en/__pycache__/tor.cpython-312.pyc": [
 "0ce6c35ec69f1974ee959e6007e6432b9ef6ee8c46626e3d61b9892ecc452d65",
@@ -239,7 +245,7 @@
 14601
 ],
 "en/aktualizacja.py": [
-"2583d58c7946582833959f96cce1daf51eae8b99b59277034dc0ad3c89e7f967",
+"f9f822053eddb40446354284aac3aa97f19c64d000ea1d3c63fd7fa189b13f79",
 7673
 ],
 "en/boks.py": [
@@ -290,6 +296,10 @@
 "72d9c1ac18f0d54ffffa38ffaa8e8b7823c46f5a003986d782db79be6bd1a00d",
 5338
 ],
+"en/nadwozia.py": [
+"76d94be919a94d71549ba21c112720b44dd263ebf798f5785abd9d02c8780e49",
+16058
+],
 "en/numery.py": [
 "694e2da4882e7f2836fbd989e9335830cb31540fe81450d40145145284159bc2",
 6574
@@ -299,8 +309,8 @@
 1716
 ],
 "en/panele.py": [
-"08a9508e811bcf67bceab2d4ae66475a33980b2b469af18b7c5c1164635c695b",
-112705
+"1b9cae7382ff9384094a9b60ceadec33ea64e28a5ee9c1e397c70bc75aa82de6",
+111568
 ],
 "en/przycisk.py": [
 "1f5bb654403eac5807ba9d215e7df4c9bc043061e5d18a5e701a9816be71eeec",
@@ -323,8 +333,8 @@
 2661
 ],
 "en/szkody.py": [
-"92b2465a4cabbe5f51c3717cc669526d1cf9a1b7f81a27284019c83740522e9d",
-13165
+"2fafdb03465caa1ad0db097b8a6debd438e2ef25af007c49140bae5c61d7b579",
+13435
 ],
 "en/tor.py": [
 "97577df1079bdb1373f03d4ec48151719b2bb636ab13ac582656d945b601626f",
@@ -394,6 +404,10 @@
 "fa58def90b3ff06fd0ca871245930f4aeca9b8d5a7a005bb18845e6b3ae6db3e",
 1313590
 ],
+"nadwozia.py": [
+"76d94be919a94d71549ba21c112720b44dd263ebf798f5785abd9d02c8780e49",
+16058
+],
 "numery.py": [
 "7e8bc8fe17755c31920d4ada5039ddde321d1f769f0cb5540a9b40c108288414",
 6557
@@ -403,8 +417,8 @@
 1716
 ],
 "panele.py": [
-"1ee12561c7909d2faf9673b994e743dd7e208d23eb9ca8396e7e03f74918d886",
-113200
+"9cc831241985dbbc15a4e5601b00a23e3a9f0aff9ac17ef9e5e17e57c839ce59",
+112063
 ],
 "przycisk.py": [
 "f1e6943d343b1a5631f63540496a1e2aa77542649a4ebce6ceb613cdb8211f20",
@@ -427,8 +441,8 @@
 3314
 ],
 "szkody.py": [
-"392e72b5d3d4719a882e53e6c52d4bc8d1f197cb36ce0dde9ca97fca1cb05a9f",
-13173
+"22363e5f74d7fa60bbe95bc9b41ee7dc070c626d662fc3aeb53a358f9e48fddc",
+13443
 ],
 "tor.py": [
 "97577df1079bdb1373f03d4ec48151719b2bb636ab13ac582656d945b601626f",
