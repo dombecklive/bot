@@ -1,0 +1,55 @@
+"""Wybór języka programu i tłumaczenie danych od kolegi z zespołu, który ma inną wersję językową."""
+import os
+import re
+
+DANE = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "iRacing Inzynier")
+PLIK = os.path.join(DANE, "jezyk.txt")  # wpisuje go instalator albo ustawienia programu
+JEZYKI = (("en", "English"), ("pl", "Polski"))
+
+
+def wybrany():
+    """Nowi użytkownicy dostają angielski. Kto miał program wcześniej, gdy był tylko polski, zostaje przy polskim."""
+    try:
+        with open(PLIK, encoding="utf-8") as f:
+            j = f.read().strip()
+        if j in dict(JEZYKI):
+            return j
+    except OSError:
+        pass
+    return "pl" if os.path.exists(os.path.join(DANE, "ustawienia.json")) else "en"
+
+
+def zapisz(j):
+    os.makedirs(DANE, exist_ok=True)
+    with open(PLIK, "w", encoding="utf-8") as f:
+        f.write(j)
+
+
+ZESPOL = (("Średnie spalanie", "Average fuel use"), ("liczę", "calculating"), ("Ostatnie okrążenie", "Last lap"), ("Paliwo starczy na", "Fuel lasts"),
+          ("Zjazd najpóźniej", "Pit no later than"), ("nie trzeba", "not needed"), ("teraz", "now"), ("Do mety brakuje", "Short to the finish"),
+          ("Postoje do mety", "Stops to the finish"), ("Okr. dłużej, gdy spalisz", "One lap longer at"), ("Twoje opony", "Your tires"),
+          ("Ostatnie", "Last"), ("Średnie", "Average"), ("Największe", "Max"), ("bez limitu", "unlimited"))
+
+
+def _okr(n):
+    return f"{n} lap" if n == "1" else f"{n} laps"
+
+
+def na_moj(x, j):
+    """Napisy w danych zespołu na język j. Klucze i liczby zostają."""
+    if isinstance(x, dict):
+        return {k: na_moj(v, j) for k, v in x.items()}
+    if isinstance(x, list):
+        return [na_moj(v, j) for v in x]
+    if not isinstance(x, str):
+        return x
+    for p, e in ZESPOL:
+        if x == (p if j == "en" else e):
+            return e if j == "en" else p
+    if j == "en":
+        x = re.sub(r"^za (\d+) okr\.", lambda m: "in " + _okr(m[1]), x)
+        x = re.sub(r"^([\d,.]+) okr\.", lambda m: _okr(m[1]), x)
+        return re.sub(r"(?<=\d),(?=\d)", ".", x)
+    x = re.sub(r"^in (\d+) laps?\b", r"za \1 okr.", x)
+    x = re.sub(r"^([\d.]+) laps?\b", r"\1 okr.", x)
+    return re.sub(r"(?<=\d)\.(?=\d)", ",", x)

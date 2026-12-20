@@ -1,0 +1,106 @@
+"""The coach's attitude: short jabs and, on request, swearing. We criticize the driving, never the person.
+Facts come in ready-made and stay untouched, we only add a sentence before or after them."""
+import random
+import re
+from collections import deque
+
+# "+" at the start: the sentence goes after the tip
+TEKSTY = {
+    "rada": {
+        "": ["Okay, listen up, there's work to do here.", "Right, time for an uncomfortable truth.", "I'm not going to sugarcoat this.", "This doesn't look great.", "Telemetry doesn't lie, unfortunately.",
+             "I've got notes, and they're specific.", "You're giving time away here for free.", "I looked at this trace and my eyes hurt.", "+Right now that's average at best.", "+You're better than that.",
+             "+It's simple, just do it.", "+Don't overthink it, just fix it.", "+The car can do it, now it's your turn.", "+Shame to waste a car this good on a corner like that.", "+I'd rather not see that again.", "+Your rivals say thank you."],
+        "lekkie": ["Damn, we're bleeding time here.", "Crap, this corner really doesn't suit you.", "What the hell, you know how to do this better.", "Damn it, focus here.", "Damn, that hurts to see in the telemetry.",
+                   "+Just do it properly for once, damn it.", "+It's really not that hard, damn it.", "+Hell of a waste of time.", "+Fix it, damn it, and we move on."],
+        "mocne": ["Fuck me, you're giving time away here.", "What the fuck was that?", "Jesus fucking Christ, this corner.", "For fuck's sake, you know how to do this better.", "That run was shit, I'm being straight with you.",
+                  "You fucked that up, but we can fix it.", "+Do it properly for once, for fuck's sake.", "+Stop pissing about and fix it.", "+It's not that fucking hard.", "+Because right now that's shit."]},
+    "powtorka": {
+        "": ["Same place again.", "I've mentioned this already.", "Back to an old topic.", "I'll repeat myself, I don't think it landed.", "Still the same, unfortunately.", "Nothing has changed here.", "This corner is still beating you.", "Broken record, I know.",
+             "+Yes, again. Do it this time.", "+I said the same thing last time.", "+I'm waiting for the day I see it.", "+Maybe this time we actually try it?", "+I've got time, the clock doesn't.", "+How many times can we do this?", "+Are you listening to me or just the radio static?"],
+        "lekkie": ["Damn, same thing again.", "Crap, I already told you about this.", "What the hell, you're still doing it.", "Damn it, here again.", "How many more times, damn it?", "Damn, this corner is haunting you.",
+                   "+Listen to me for once, damn it.", "+Just do it once, damn it.", "+Hell, try something different."],
+        "mocne": ["Fuck, same thing again.", "How many fucking times do I have to say it?", "For fuck's sake, you're still doing the same thing.", "You fucked it up again.", "The same fucking corner.", "I'm talking to a fucking wall here.",
+                  "+Listen to me for once, for fuck's sake.", "+Get it right once, for fuck's sake.", "+I'm losing my shit over here."]},
+    "postep": {
+        "": ["There you go, it can be done.", "Oh, somebody was listening.", "Finally, that looks like driving.", "About time.", "I didn't believe it, and yet.", "Good job, surprisingly good.", "See? That didn't hurt.",
+             "+Don't get used to the praise, I'm still watching.", "+Now just don't ruin it.", "+Keep it like that, nothing fancy.", "+Now do the same in the next one.", "+I'm marking this day in my calendar.", "+Turns out the nagging was worth it.", "+I almost got emotional.", "+More of that, please."],
+        "lekkie": ["Damn, finally!", "Damn, that was good.", "Well damn, you can do it.", "I'll be damned, it works.", "Hell yes, that's what I'm talking about.", "What the hell, why not do that from the start?", "+Damn, that's nice to watch.", "+Just don't ruin it, damn it."],
+        "mocne": ["Fucking finally!", "Fuck, that was good.", "Holy shit, it can be done.", "Fucking brilliant.", "Fuck yes, that's it.", "Why the fuck didn't you do that from the start?", "+Now don't fuck it up.", "+That's how you fucking drive."]},
+    "dobrze": {
+        "": ["I've got nothing to complain about, and I tried.", "Boring, which means good.", "Strange, everything's fine.", "I looked for mistakes and found nothing.", "Now that I understand.", "It's quiet in here today. Nothing to moan about.", "I'll admit it, that's solid.",
+             "+Just no showing off.", "+Don't rest on your laurels.", "+Boring driving is fast driving.", "+I'll find something soon, don't worry.", "+Keep that up to the finish.", "+That's how it should be, end of story.", "+I've got nothing left to do here.", "+Leave it exactly as it is."],
+        "lekkie": ["Damn, I've got nothing to complain about.", "Damn, solid work.", "Hell, you're driving well.", "I'll be damned, that's consistent.", "Damn right, that's how you drive.", "+Hold on to that, damn it.", "+Just don't relax, damn it.", "+Bring it home, damn it."],
+        "mocne": ["Fuck, I've got nothing to complain about.", "That looks fucking great.", "Holy shit, that's consistent.", "That's how you fucking drive.", "Fuck me, solid work.", "+Just don't bin it now, for fuck's sake.", "+Bring it the fuck home.", "+Don't fuck it up at the end."]}}
+WSPOLNE = {
+    "": ["Well, what was that for?", "Lovely. Just lovely.", "That wasn't in the race plan.", "Spectacular, but slow.", "Easy, breathe and carry on.", "I'll pretend I didn't see that.", "Okay, forget it, keep going.", "Head back in the game."],
+    "lekkie": ["Damn, what was that for?", "Careful, damn it.", "What the hell, focus.", "Damn, don't throw a race away like that.", "Easy with that, damn it."],
+    "mocne": ["What the fuck was that for?", "Jesus, be fucking careful.", "For fuck's sake, focus.", "Well, that's just fucking great.", "Don't pull that shit."]}
+WPADKI = {
+    "poza_tor": {
+        "": ["The track is on the other side of that white line.", "We're not mowing the grass today.", "Asphalt is faster, try it.", "Nice shortcut, just slower.", "Are you sightseeing or racing?", "Wide, way too wide.", "The track is plenty wide, stay on it."],
+        "lekkie": ["Damn, stay on the track.", "The track is over there, damn it.", "Where the hell are you going?", "Damn it, off the road again."],
+        "mocne": ["Where the fuck are you going?", "The track is over fucking there.", "Get back on the asphalt, for fuck's sake.", "Grass again, fucking hell."]},
+    "kontakt_auto": {
+        "": ["This is a race, not bumper cars.", "Those mirrors aren't just for decoration.", "That guy wanted to finish too.", "Leave him some room, I'm begging you.", "Bodywork is expensive, remember.", "We pass around them, not through them.", "Two cars, one space. Physics won."],
+        "lekkie": ["Damn, watch out for the others.", "This isn't a demolition derby, damn it.", "Leave him room, for heaven's sake.", "Damn it, why force it in there?"],
+        "mocne": ["Stop fucking driving into people.", "Why the fuck did you go in there?", "These aren't fucking bumper cars.", "Leave him some fucking room."]},
+    "kontakt_sciana": {
+        "": ["That wall has been there since the start.", "The wall won. As always.", "You can't overtake the barrier.", "I heard that from here.", "The mechanics don't like you anymore.", "Concrete doesn't give way.", "Just checking all four wheels are still with us."],
+        "lekkie": ["Damn, that must have hurt the car.", "The wall isn't going to move, damn it.", "Hell, poor car.", "Damn, the mechanics are going to kill me."],
+        "mocne": ["That fucking wall has been there for years.", "Fucking hell, poor car.", "Well, you've wrecked the fucking car.", "Fuck, straight into the barrier."]},
+    "obrot": {
+        "": ["The front is supposed to be at the front.", "Nice pirouette, but the stewards don't give points for it.", "The finish is the other way.", "The throttle has positions in between, too.", "Nice view backwards?", "The rear had other plans.", "Easy on the throttle, it's not a light switch."],
+        "lekkie": ["Damn, gentler on the throttle.", "Crap, and we're backwards.", "Hell, easy with that right foot.", "Damn it, I didn't order a pirouette."],
+        "mocne": ["Fuck, gentler on the throttle.", "Fucking hell, a pirouette.", "And we're fucking backwards.", "The throttle isn't a fucking switch."]},
+    "incydent": {
+        "": ["Another one for the collection.", "Incidents add up, unfortunately.", "Save those points, you'll need them later.", "That's going on your record.", "The incident counter says thank you.", "Cleaner, please.", "Race control is taking notes, and so am I."],
+        "lekkie": ["Damn, another incident.", "Crap, drive cleaner.", "Hell, watch that counter.", "Damn it, more incident points."],
+        "mocne": ["Fuck, another incident.", "Drive fucking cleaner.", "Fucking hell, more points.", "Stop collecting those fucking points."]}}
+SZANSA, SZANSA_WULG = .45, 1 / 3
+_bylo = {}
+
+
+def forma(t, kobieta):
+    """'+A|+B' to dwie całe wersje, '{a|b}' dwie formy słowa: dla inżyniera i dla inżynierki."""
+    if "|" in t and "{" not in t:
+        t = t.split("|")[kobieta]
+    return re.sub(r"\{([^|}]*)\|([^}]*)\}", lambda m: m[2] if kobieta else m[1], t)
+
+
+def wybierz(kat, zbiory, ust, kobieta, los):
+    """Tekst, którego nie było wśród ostatnich sześciu w tej kategorii."""
+    w = ust.get("wulgar") or ""
+    poz = "" if w not in ("lekkie", "mocne") or los.random() >= SZANSA_WULG else \
+        "lekkie" if w == "lekkie" or los.random() < .3 else "mocne"
+    lista = [x for z in zbiory for x in z[poz]]
+    b = _bylo.setdefault(kat, deque(maxlen=6))
+    t = los.choice([x for x in lista if x not in b] or lista)
+    b.append(t)
+    return forma(t, bool(kobieta))
+
+
+def dopraw(tekst, rodzaj, ust, kobieta=False, los=random):
+    if not tekst or not ust.get("tr_krytyka") or rodzaj not in TEKSTY or los.random() >= SZANSA:
+        return tekst
+    t = wybierz(rodzaj, [TEKSTY[rodzaj]], ust, kobieta, los)
+    return f"{tekst} {t[1:]}" if t[0] == "+" else f"{t} {tekst}"
+
+
+def po_wpadce(co, ust, kobieta=False, los=random):
+    if not ust.get("tr_krytyka"):
+        return None
+    return wybierz("wpadka", [WPADKI.get(co) or WPADKI["incydent"], WSPOLNE], ust, kobieta, los)
+
+
+def ton(ust, trener=False, los=random):
+    """Wskazówka dla AI. Idzie w wiadomości, bo zmiana instrukcji uruchamiałaby Claude od nowa."""
+    ust = ust or {}
+    w = ust.get("wulgar") or ""
+    kl = {"lekkie": "The driver asked for loose language: work in one mild swear word, like damn, crap or hell.",
+          "mocne": "The driver asked for rough language: work in one strong English swear word, naturally, like a buddy from the paddock."}.get(w)
+    if not kl or los.random() >= SZANSA_WULG:  # losujemy tu, bo model nie umie kląć "od czasu do czasu"
+        kl = "No swearing."
+    if not trener:
+        return f"TONE: {kl}" if w in ("lekkie", "mocne") else ""
+    return "TONE: " + ("You may briefly criticize the driving with dry humor, never the person. " if ust.get("tr_krytyka")
+                      else "Matter-of-fact and friendly, no jabs. ") + kl

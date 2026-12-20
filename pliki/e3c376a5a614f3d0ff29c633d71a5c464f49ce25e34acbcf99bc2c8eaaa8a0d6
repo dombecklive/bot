@@ -1,0 +1,63 @@
+"""Pola, które można wstawić do górnej i dolnej belki każdego okienka, oraz ustawienia boksu, kar i spottera."""
+
+# klucz -> (krótki podpis na belce, opis w ustawieniach)
+POLA = {
+    "sesja": ("", 'Session type'), "zostalo": ("", 'Time or laps remaining'), "irl": ("IRL", 'Real time'),
+    "gra": ('Sim', 'Sim time of day'), "tor_t": ('Track', 'Track temperature'), "pow_t": ('Air', 'Air temperature'),
+    "stan_toru": ("", 'Track state: dry, damp, wet'), "mokra": ("", 'Whether the session is declared wet'),
+    "deszcz": ('Rain', 'Rain intensity'), "wilg": ('Hum.', 'Relative humidity'), "wiatr": ('Wind', 'Wind'),
+    "niebo": ("", 'Skies'), "guma": ('Rubber', 'Track usage (rubber)'), "tor": ("", 'Track name'),
+    "okr": ('Lap', 'Lap number'), "poz": ('Pos', 'Class position'), "sof": ("SoF", 'Class strength of field'),
+    "auta": ('Cars', 'Cars in class'), "inc": ('Inc', 'Incidents and limit'), "flaga": ("", 'Flag'),
+    "paliwo": ('Fuel', 'Laps of fuel left'), "ost": ('Last', 'Last lap'), "naj": ('Best', 'Best lap'),
+    "delta": ("Δ", 'Delta to best lap'), "stint": ("Stint", 'Laps in the stint'), "pit_limit": ("Limit", 'Pit speed limit')}
+GORA = {"relative": ["sesja", "zostalo", "inc"], "wyniki": ["sesja", "zostalo", "sof", "inc"], "kontrola": ["sesja", "zostalo", "flaga", "tor", "stan_toru", "gra"]}  # reszta paneli: pusto
+STOPKA = {"relative": ["tor_t", "stan_toru", "irl"], "wyniki": ["tor_t", "stan_toru", "gra", "irl"]}
+MAKS = 6  # tyle pól mieści jedna belka
+
+# Ustawienia główne i ich wartości domyślne
+DOM = {
+    "pit_licz": True, "pit_start": 5, "pit_gotowe": True, "pit_jazda": True, "pit_ustaw": True,
+    "kary": True, "kary_kasuj": False,
+    "sp_jedno": True, "sp_rzad": True, "sp_slowa": "en", "sp_nadal": True, "sp_v": 1, "sp_glos": "nowe8", "sp_radio": False,
+    "sp_flagi": True, "sp_wyp": True, "sp_klasy": True, "sp_inc": True, "sp_stan": True, "sp_ryw": True, "sp_okr": True, "sp_okrcz": False, "sp_konc": True, "sp_start": True, "sp_przod": True,
+    "rad": True, "rad_ekran": "", "rad_odstep": 18, "rad_pion": 50, "rad_wys": 20, "rad_szer": 26, "rad_v": 0, "rad_moc": 100,
+    "rad_zasieg": 7, "rad_tylko": "",
+    "over_auto": True, "over_byl": False, "ukl_osobny": True, "pal_krok": 0,  # over_byl: overlay był włączony, więc wróci w następnej sesji
+    "zesp": False, "zesp_haslo": "",
+    "tr_krytyka": True, "wulgar": ""}
+OPISY = {
+    "pit_licz": 'Count down to the pit stall', "pit_start": 'Count down from', "pit_ustaw": 'Tell me if I stop in the wrong spot',
+    "pit_gotowe": 'Call out when fuel and tires are done', "pit_jazda": '“Go!” call',
+    "kary": 'Explain black flags', "kary_kasuj": 'Clear pit service automatically when serving a penalty',
+    "sp_glos": 'Spotter voice', "sp_radio": 'Radio effect',
+    "sp_flagi": 'Flags: green, yellow, blue, white, checkered',
+    "sp_wyp": 'Wreck or stopped car ahead',
+    "sp_klasy": 'Faster class behind',
+    "sp_inc": 'Incident points',
+    "sp_stan": 'Damage and engine temperatures',
+    "sp_ryw": "Who's catching who, new class leader",
+    "sp_okr": 'Best laps: yours and in class',
+    "sp_okrcz": 'Every lap time',
+    "sp_konc": 'Time or laps to go',
+    "sp_start": 'Starting position before the race',
+    "sp_jedno": 'Call a single car alongside', "sp_rzad": 'Call three wide or more', "sp_slowa": 'Wording', "sp_nadal": 'Remind me the car is still there',
+    "sp_przod": 'Warn when cars ahead are three wide',
+    "rad": 'Orange bars when a car is alongside', "rad_ekran": 'Display with the sim', "rad_odstep": 'Distance from screen center',
+    "rad_pion": 'Vertical position', "rad_wys": 'Bar length', "rad_szer": 'Thickness', "rad_moc": 'Brightness',
+    "rad_zasieg": 'Range in front and behind, meters', "rad_tylko": 'When to show',
+    "ukl_osobny": 'Separate overlay layout for replay and menus',
+    "over_auto": 'Overlays only during a session',
+    "zesp": 'Share data with the team',
+    "tr_krytyka": 'Coach may criticize', "wulgar": 'Swearing'}
+WYBORY = {"sp_slowa": (("pl", 'Three wide'), ("en", "Three wide")),
+          "rad_tylko": (("", 'Always while driving'), ("overlay", 'Only in overlay mode')),
+          "wulgar": (("", 'Off'), ("lekkie", 'Mild'), ("mocne", 'Strong'))}
+
+# Ikony obok nazwiska i na mapie: kod -> opis w legendzie
+IKONY = {"wypadek": 'Wreck: stopped or barely moving', "naprawa": 'Must pit for repairs (meatball)', "czarna": 'Black flag, has a penalty',
+         "zwin": 'Slowdown, has to lift', "dsq": 'Disqualified', "boks": 'In pit lane', "stanowisko": 'Stopped in the pit stall',
+         "kamera": 'The replay camera is on this car'}
+
+# Tematy spottera w kolejności w ustawieniach
+TEMATY = ("sp_flagi", "sp_wyp", "sp_klasy", "sp_inc", "sp_stan", "sp_ryw", "sp_okr", "sp_okrcz", "sp_konc", "sp_start")

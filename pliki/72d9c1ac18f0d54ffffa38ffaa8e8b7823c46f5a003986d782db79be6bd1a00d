@@ -1,0 +1,136 @@
+"""Mapy torów. Oficjalne mapy iRacing (kształt, meta, kierunek, numery zakrętów) są w mapy.zip pod numerem toru,
+który gra podaje na początku sesji. Przygotowane z danych projektu irdashies (MIT, Tarik Alani).
+Tylko toru, którego tam nie ma, uczymy się podczas jazdy: z prędkości i kierunku naszego auta."""
+import json
+import math
+import os
+import zipfile
+
+import glos
+
+KAT = os.path.join(glos.DANE, "mapy")
+N = 360
+GOTOWE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "mapy.zip")
+
+
+class Mapa:
+    def __init__(self):
+        self.klucz, self.pkt, self.slad, self.ost = None, None, None, None
+        self.gotowa, self.zakr = False, []  # zakr: [początek, koniec, numer, szczyt] z oficjalnej mapy
+
+    def tor(self, klucz, dl=0):
+        """dl: długość toru w metrach."""
+        if klucz == self.klucz:
+            return
+        self.klucz, self.pkt, self.slad, self.ost = klucz, None, None, None
+        self.gotowa, self.zakr = False, []
+        try:
+            with zipfile.ZipFile(GOTOWE) as f:
+                d = json.loads(f.read(f"{klucz}.json"))
+            p = list(zip(d["p"][::2], d["p"][1::2]))
+            m = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(p, p[1:] + p[:1]))
+            k = (dl or 5000) / m
+            self.pkt, self.zakr, self.gotowa = [[round(x * k, 1), round(-y * k, 1)] for x, y in p], d["z"], True
+            return
+        except (KeyError, OSError, ValueError, zipfile.BadZipFile):
+            pass
+        try:
+            with open(self.plik(), encoding="utf-8") as f:
+                p = json.load(f)
+            if len(p) >= N:
+                self.pkt = p
+        except (OSError, ValueError):
+            pass
+
+    def plik(self):
+        return os.path.join(KAT, "".join(c if c.isalnum() else "_" for c in str(self.klucz)) + ".json")
+
+    def od_nowa(self):
+        if self.gotowa:
+            return
+        self.pkt = self.slad = None
+        try:
+            os.remove(self.plik())
+        except OSError:
+            pass
+
+    @property
+    def postep(self):
+        return self.slad[-1][0] if self.slad else 0.0
+
+    def krok(self, t, pct, vx, vy, kurs, dobrze):
+        """vx: do przodu, vy: w lewo [m/s]; kurs: od północy zgodnie z zegarem [rad]."""
+        if self.pkt is not None or self.klucz is None:
+            return
+        st, self.ost = self.ost, (t, pct, vx, vy, kurs)
+        if not dobrze or pct < 0:
+            self.slad = None
+            return
+        if st is None or not 0 < t - st[0] < 0.5:
+            self.slad = None if st is None or t - st[0] >= 0.5 else self.slad
+            return
+        meta = st[1] > 0.9 and pct < 0.1
+        dp = pct - st[1] + (1 if meta else 0)
+        if dp > 0.05 or dp < -0.005:  # reset auta, holowanie, jazda pod prąd
+            self.slad = None
+            return
+        dt = t - st[0]
+        # Średni kurs z dwóch próbek; różnica liczona przez przejście 2*pi
+        dk = (kurs - st[4] + math.pi) % (2 * math.pi) - math.pi
+        k, p, l = st[4] + dk / 2, (vx + st[2]) / 2, (vy + st[3]) / 2
+        dx = (p * math.sin(k) - l * math.cos(k)) * dt
+        dy = (p * math.cos(k) + l * math.sin(k)) * dt
+        if meta:
+            if self.slad:
+                _, x, y = self.slad[-1]
+                self.slad.append((1 + pct, x + dx, y + dy))
+                self._zamknij()
+            # Punkt startowy tuż za metą, więc pierwsze pct jest bliskie zera
+            self.slad = [(pct, 0.0, 0.0)] if self.pkt is None else None
+        elif self.slad:
+            _, x, y = self.slad[-1]
+            if dp > 0:
+                self.slad.append((pct, x + dx, y + dy))
+            else:
+                self.slad[-1] = (self.slad[-1][0], x + dx, y + dy)
+
+    def _zamknij(self):
+        s = self.slad
+        dl = sum(math.hypot(b[1] - a[1], b[2] - a[2]) for a, b in zip(s, s[1:]))
+        p0, p1 = s[0][0], s[-1][0]
+        bx, by = s[-1][1] - s[0][1], s[-1][2] - s[0][2]
+        if len(s) < 60 or dl < 300 or math.hypot(bx, by) > 0.08 * dl:
+            return
+        # Błąd całkowania rozkładamy równo na całe okrążenie, żeby pętla się domknęła
+        s = [(p, x - bx * (p - p0) / (p1 - p0), y - by * (p - p0) / (p1 - p0)) for p, x, y in s]
+        w, j = [], 0
+        n = min(3000, max(N, round(dl / 10)))  # co około 10 metrów
+        for i in range(n):
+            q = i / n
+            if q < p0:
+                q += 1
+            while j < len(s) - 2 and s[j + 1][0] < q:
+                j += 1
+            if q < s[j][0]:
+                j = 0
+                while j < len(s) - 2 and s[j + 1][0] < q:
+                    j += 1
+            a, b = s[j], s[j + 1]
+            u = min(1.0, max(0.0, (q - a[0]) / (b[0] - a[0]))) if b[0] > a[0] else 0
+            w.append([round(a[1] + (b[1] - a[1]) * u, 1), round(a[2] + (b[2] - a[2]) * u, 1)])
+        self.pkt = w
+        try:
+            os.makedirs(KAT, exist_ok=True)
+            with open(self.plik(), "w", encoding="utf-8") as f:
+                json.dump(w, f)
+        except OSError as e:
+            print("mapa:", e, flush=True)
+
+
+def miejsce(pkt, pct):
+    """Punkt na mapie dla % okrążenia."""
+    n = len(pkt)
+    x = (pct % 1) * n
+    i = int(x) % n
+    a, b, u = pkt[i], pkt[(i + 1) % n], x - int(x)
+    return a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u

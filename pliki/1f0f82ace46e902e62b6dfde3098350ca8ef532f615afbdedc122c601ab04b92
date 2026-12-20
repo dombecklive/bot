@@ -1,0 +1,299 @@
+"""Opcjonalny agent AI: rozumie luźne zdania i rozmawia. Claude z abonamentu, Groq albo Ollama."""
+import ctypes
+import base64
+import json
+import os
+import queue
+import shutil
+import subprocess
+import sys
+import threading
+import time
+
+import gadka
+
+INSTALACJA = "irm https://claude.ai/install.ps1 | iex"
+GROQ = "https://api.groq.com/openai/v1"
+OLLAMA = "http://127.0.0.1:11434/v1"
+KONTO = "https://console.groq.com/keys"
+# Każdy model ma osobny darmowy limit, więc po wyczerpaniu jednego idzie następny
+MODELE = ["openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b"]
+
+
+class _Blob(ctypes.Structure):
+    _fields_ = [("n", ctypes.c_uint32), ("p", ctypes.c_void_p)]
+
+
+def _dpapi(dane, szyfruj):
+    """Klucz leży na dysku zaszyfrowany przez Windows; odczyta go tylko to konto użytkownika."""
+    b = ctypes.create_string_buffer(dane, len(dane))
+    we, wy = _Blob(len(dane), ctypes.addressof(b)), _Blob()
+    f = ctypes.windll.crypt32.CryptProtectData if szyfruj else ctypes.windll.crypt32.CryptUnprotectData
+    if not f(ctypes.byref(we), None, None, None, None, 1, ctypes.byref(wy)):
+        raise OSError("DPAPI")
+    try:
+        return ctypes.string_at(wy.p, wy.n)
+    finally:
+        ctypes.windll.kernel32.LocalFree(ctypes.c_void_p(wy.p))
+
+
+def ukryj(k):
+    if not k:
+        return ""
+    return base64.b64encode(_dpapi(k.encode(), True) if sys.platform == "win32" else k.encode()).decode()
+
+
+def odkryj(t):
+    if not t:
+        return ""
+    try:
+        d = base64.b64decode(t)
+        return (_dpapi(d, False) if sys.platform == "win32" else d).decode()
+    except Exception:
+        return ""
+
+
+INSTR = 'You are {imie}, the race {rola} of an iRacing driver. You talk over the radio while they\'re driving.\nSpeak English, relaxed, like a person: one or two short sentences. No lists, emoji, abbreviations or exaggeration. Use normal motorsport and iRacing terms.\n{rodzaj} The driver is under stress, talks imprecisely, and speech recognition may get a word wrong. Work out what they mean.\nTake numbers and facts only from the latest DATA section. If something isn\'t there, say you don\'t know. Never guess.\nDATA may include a section about penalties and pit stops. Give the reason for a black flag and how to serve the penalty only from there. If the reason\nis marked as a guess, say "probably". The TONE line tells you what tone to answer in; don\'t read it out loud.\nReply only with a JSON object:\n{{"mow": "what you say", "komendy": ["..."], "pytanie": false}}\n"komendy" are the commands to carry out, only from this list, in this wording (you may change the number of liters):\n{komendy}\nCommand rules:\n- When the driver tells you to do something, put in the command and set "pytanie": false. The app confirms it by itself, so leave "mow" empty.\n- When a pit stop change is your own idea, put in the command, set "pytanie": true and ask for permission in "mow".\n- Answer questions yourself from DATA, without commands. If they just say something casual, answer briefly, without commands.\nWhen the message starts with the word COACH, you\'re the driving coach. Tell the driver, on a straight, where they\'re losing time, what they\'re doing wrong\nand what to focus on. At most 2 short sentences per corner and 35 words in total. Only facts from this message, numbers as digits and\nunchanged, nothing of your own about lines, gears or the track. Be specific, in the tone from the TONE line. Leave "komendy" empty.'
+
+PIT = ['add 40 liters of fuel', 'fill the tank', 'fuel to the end', 'one more lap of fuel',
+       'one less lap of fuel', 'no fuel', 'change all four tires', 'left side tires', 'right side tires',
+       'front tires only', 'rear tires only', 'change left front', 'change right front',
+       'change left rear', 'change right rear', 'add left front', 'no left front', 'no tires', 'wet tires',
+       'dry tires', 'windshield tearoff', 'no tearoff', 'fast repair', 'no fast repair', 'clear pit stop',
+       'auto fuel on', 'auto fuel off', 'be quiet', 'you can talk']
+
+
+class Claude:
+    """Claude Code zainstalowany i zalogowany przez użytkownika. Proces działa w tle, dzięki czemu
+    kolejne pytania nie czekają na jego start. Nie ma żadnych narzędzi: tylko odpowiada tekstem."""
+
+    def __init__(self):
+        self.p, self.klucz, self.ile, self.q = None, None, 0, None
+
+    @staticmethod
+    def program():
+        d, ap, la = os.path.expanduser("~"), os.environ.get("APPDATA", ""), os.environ.get("LOCALAPPDATA", "")
+        for x in (os.path.join(d, ".local", "bin", "claude.exe"),
+                  os.path.join(la, "Microsoft", "WinGet", "Links", "claude.exe"),
+                  os.path.join(ap, "npm", "node_modules", "@anthropic-ai", "claude-code", "bin", "claude.exe")):
+            if os.path.isfile(x):
+                return x
+        w = shutil.which("claude")
+        return w if w and not w.lower().endswith((".cmd", ".ps1")) else None
+
+    @staticmethod
+    def srodowisko():
+        # Bez kluczy API w środowisku, żeby zawsze szło z abonamentu, a nigdy z płatnego konta
+        return {k: v for k, v in os.environ.items() if not k.startswith("ANTHROPIC_")}
+
+    def opcje(self):
+        o = {"env": self.srodowisko(), "cwd": self.folder(), "stderr": subprocess.DEVNULL}
+        if sys.platform == "win32":
+            o["creationflags"] = 0x08000000  # bez czarnego okna
+        return o
+
+    @staticmethod
+    def folder():
+        import glos
+        f = os.path.join(glos.DANE, "claude")  # pusty folder, żeby nie wczytał cudzych ustawień projektu
+        os.makedirs(f, exist_ok=True)
+        return f
+
+    def zalogowany(self):
+        try:
+            r = subprocess.run([self.program(), "auth", "status"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               timeout=20, **self.opcje())
+            d = json.loads(r.stdout)
+            # Tylko abonament. Konto Console liczyłoby osobne opłaty
+            return bool(d.get("loggedIn")) and "console" not in str(d.get("authMethod")).lower()
+        except Exception as e:
+            print("claude:", repr(e), flush=True)
+            return False
+
+    def zaloguj(self):
+        o = {"env": self.srodowisko(), "cwd": self.folder()}
+        if sys.platform == "win32":
+            o["creationflags"] = 0x10  # osobne okno, w którym Claude Code sam prowadzi logowanie
+        subprocess.Popen([self.program(), "auth", "login", "--claudeai"], **o)
+
+    def stop(self):
+        if self.p:
+            self.p.kill()
+            self.p = None
+
+    def start(self, instr):
+        # Rozmowa rośnie z każdym pytaniem, więc co jakiś czas zaczynamy od nowa
+        if self.p and self.p.poll() is None and self.klucz == instr and self.ile < 25:
+            return
+        self.stop()
+        x = self.program()
+        if not x:
+            raise FileNotFoundError("claude")
+        self.p = subprocess.Popen(
+            [x, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--model", "haiku",
+             "--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--no-chrome", "--setting-sources", "",
+             "--no-session-persistence", "--system-prompt", instr],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, **self.opcje())
+        self.klucz, self.ile, self.q = instr, 0, queue.Queue()
+
+        def czytaj(p, q):
+            for linia in p.stdout:
+                try:
+                    d = json.loads(linia)
+                except ValueError:
+                    continue
+                if d.get("type") == "result":
+                    q.put(d)
+            q.put(None)
+        threading.Thread(target=czytaj, args=(self.p, self.q), daemon=True).start()
+
+    def zapytaj(self, instr, tekst, limit=15):
+        try:
+            self.start(instr)
+            self.p.stdin.write((json.dumps({"type": "user", "message": {"role": "user", "content": tekst}}) + "\n").encode())
+            self.p.stdin.flush()
+            self.ile += 1
+            d = self.q.get(timeout=limit)
+        except FileNotFoundError:
+            return None, 'Claude Code not found'
+        except queue.Empty:
+            self.stop()  # spóźniona odpowiedź nie może trafić do następnego pytania
+            return None, 'no response'
+        except OSError:
+            self.stop()
+            return None, "Claude didn't start"
+        if d is None:
+            self.stop()
+            return None, 'Claude closed'
+        if d.get("is_error") or d.get("subtype") != "success":
+            t = str(d.get("result") or d.get("subtype"))
+            print("claude:", t[:200], flush=True)
+            self.stop()
+            m = t.lower()
+            return None, "you're not logged in" if "login" in m or "auth" in m else \
+                'subscription limit reached' if "limit" in m else 'Claude error'
+        return str(d.get("result") or ""), None
+
+
+CLAUDE = Claude()
+BLOK = threading.Lock()  # jeden proces Claude, więc jedno pytanie naraz
+
+
+class Agent:
+    def __init__(self, ust):
+        self.ust, self.hist = ust, []
+        self.blok = BLOK
+
+    def zrodlo(self, co=""):
+        """(adres, klucz, modele) albo None, gdy AI jest wyłączone lub nieustawione. Trener może mieć własne źródło."""
+        co = co or self.ust.get("ai")
+        if co == "claude":
+            return "claude", "", []
+        if co == "groq":
+            k = odkryj(self.ust.get("ai_klucz"))
+            return (self.ust.get("ai_adres") or GROQ, k, MODELE) if k else None
+        if co == "ollama" and self.ust.get("ai_ollama"):
+            return OLLAMA, "ollama", [self.ust["ai_ollama"]]
+        return None
+
+    @staticmethod
+    def instrukcja(imie, kobieta):
+        return INSTR.format(imie=imie, rola='engineer' if kobieta else 'engineer', komendy="; ".join(PIT),
+                            rodzaj='You are a woman.' if kobieta else 'You are a man.')
+
+    def rozgrzej(self, imie, kobieta):
+        """Uruchamia Claude w tle przed pierwszym pytaniem."""
+        with self.blok:
+            tr = self.ust.get("trener") and self.ust.get("tr_ai") and self.ust.get("tr_ai_co")
+            if "claude" in (self.ust.get("ai"), tr):
+                try:
+                    CLAUDE.start(self.instrukcja(imie, kobieta))
+                except OSError as e:
+                    print("claude:", repr(e), flush=True)
+            else:
+                CLAUDE.stop()
+
+    @staticmethod
+    def ollama():
+        """Modele z Ollamy działającej na tym komputerze."""
+        import requests
+        try:
+            r = requests.get(OLLAMA + "/models", timeout=1.5)
+            return [m["id"] for m in r.json().get("data", []) if "embed" not in m["id"]]
+        except Exception:
+            return []
+
+    def wyslij(self, wiad, limit=6, co=""):
+        """Zwraca (tekst, błąd). Próbuje kolejnych modeli, gdy jeden jest niedostępny."""
+        import requests
+        z = self.zrodlo(co)
+        if not z:
+            return None, 'no key'
+        adres, klucz, modele = z
+        if adres == "claude":
+            return CLAUDE.zapytaj(wiad[0]["content"] if wiad[0]["role"] == "system" else 'Keep it short.',
+                                  wiad[-1]["content"], limit if limit > 12 else 9)
+        blad = 'no response'
+        for m in modele:
+            d = {"model": m, "messages": wiad, "temperature": .6, "max_tokens": 600,
+                 "response_format": {"type": "json_object"}}
+            if "gpt-oss" in m:
+                d["reasoning_effort"] = "low"
+            elif "qwen3" in m and adres != OLLAMA:
+                d["reasoning_effort"] = "none"
+            try:
+                r = requests.post(adres + "/chat/completions", json=d, headers={"Authorization": "Bearer " + klucz},
+                                  timeout=(3, limit if adres != OLLAMA else 25))
+            except requests.RequestException as e:
+                print("ai:", type(e).__name__, flush=True)
+                return None, 'no connection'
+            if r.status_code == 200:
+                return r.json()["choices"][0]["message"]["content"], None
+            print("ai:", m, r.status_code, r.text[:200], flush=True)
+            if r.status_code in (401, 403):
+                return None, 'wrong key'
+            blad = 'daily limit reached' if r.status_code == 429 else f'error {r.status_code}'
+        return None, blad
+
+    def zapytaj(self, tekst, dane, imie, kobieta):
+        """Zwraca słownik {mow, komendy, pytanie} albo {'blad': ...}."""
+        with self.blok:
+            t0 = time.time()
+            ton = gadka.ton(self.ust)
+            ton = ton and ton + "\n\n"
+            wiad = [{"role": "system", "content": self.instrukcja(imie, kobieta)}] + self.hist[-6:] + [
+                {"role": "user", "content": f'DATA:\n{dane}\n\n{ton}DRIVER: {tekst}'}]
+            t, blad = self.wyslij(wiad)
+            print("ai: czas", round(time.time() - t0, 1), blad or "", flush=True)
+            if blad:
+                return {"blad": blad}
+            try:
+                w = json.loads(t[t.index("{"):t.rindex("}") + 1])
+                w = {"mow": " ".join(str(w.get("mow") or "").split())[:300],
+                     "komendy": [str(k) for k in w.get("komendy") or []][:4], "pytanie": bool(w.get("pytanie"))}
+            except (ValueError, AttributeError, TypeError):
+                return {"blad": 'unreadable answer'}
+            # Bez starych danych, żeby nie odpowiadał liczbami sprzed kilku okrążeń
+            self.hist += [{"role": "user", "content": 'DRIVER: ' + tekst},
+                          {"role": "assistant", "content": json.dumps(w, ensure_ascii=False)}]
+            return w
+
+    def trener(self, fakty, imie, kobieta, ust=None):
+        """Rada trenera ułożona z gotowych faktów albo None."""
+        with self.blok:
+            t, blad = self.wyslij([{"role": "system", "content": self.instrukcja(imie, kobieta)},
+                                   {"role": "user", "content": 'COACH\n' + fakty + "\n" + gadka.ton(self.ust if ust is None else ust, True)}],
+                                  co=self.ust.get("tr_ai_co") or "")
+        if blad:
+            print("trener ai:", blad, flush=True)
+            return None
+        try:
+            t = " ".join(str(json.loads(t[t.index("{"):t.rindex("}") + 1]).get("mow") or "").split())
+        except (ValueError, AttributeError):
+            return None
+        return t if 10 < len(t) <= 400 else None
+
+    def sprawdz(self):
+        with self.blok:
+            t, b = self.wyslij([{"role": "user", "content": 'Reply with the JSON object {"ok": true}'}], 30)
+        return b

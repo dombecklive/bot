@@ -1,0 +1,204 @@
+"""Dane zespołu: program kierowcy wysyła paliwo i opony, a programy kolegów je pokazują.
+Gra nie podaje paliwa nikomu poza kierowcą. Wiadomości idą przez publiczne pośredniki MQTT, zaszyfrowane hasłem zespołu."""
+import hashlib
+import hmac
+import json
+import os
+import queue
+import socket
+import ssl
+import struct
+import threading
+import time
+import zlib
+
+import jezyk
+
+POSREDNICY = (("broker.hivemq.com", 8883), ("broker.emqx.io", 8883))  # dwa naraz: awaria jednego nic nie zmienia
+POLA = ("paliwo", "na_okr", "starczy", "postoje", "strategia", "paliwo_g", "tankowanie", "opony_pit", "pit_plan", "opony_g", "bak")
+CO_ILE = .5
+MIN_HASLO = 8
+
+
+class Szyfr:
+    """Strumień z HMAC-SHA256 i podpis, oba z hasła zespołu."""
+
+    def __init__(self, haslo):
+        k = hashlib.scrypt(haslo.strip().encode(), salt=b"iracing-inzynier-zespol-1", n=2 ** 14, r=8, p=1, dklen=80)
+        self.k1, self.k2, self.temat = k[:32], k[32:64], "irxinz/" + k[64:].hex()
+
+    def strumien(self, sol, n):
+        return b"".join(hmac.digest(self.k1, sol + struct.pack(">I", i), "sha256") for i in range(n // 32 + 1))[:n]
+
+    def zamknij(self, d):
+        t, sol = zlib.compress(json.dumps(d, ensure_ascii=False, separators=(",", ":")).encode()), os.urandom(16)
+        c = sol + bytes(a ^ b for a, b in zip(t, self.strumien(sol, len(t))))
+        return c + hmac.digest(self.k2, c, "sha256")[:16]
+
+    def otworz(self, b):
+        c, pod = b[:-16], b[-16:]
+        if len(b) < 33 or len(b) > 20000 or not hmac.compare_digest(pod, hmac.digest(self.k2, c, "sha256")[:16]):
+            return None
+        o = zlib.decompressobj()
+        return json.loads(o.decompress(bytes(a ^ x for a, x in zip(c[16:], self.strumien(c[:16], len(c) - 16))), 100000))
+
+
+def dlugosc(n):
+    w = b""
+    while True:
+        n, r = divmod(n, 128)
+        w += bytes([r | (128 if n else 0)])
+        if not n:
+            return w
+
+
+def napis(t):
+    t = t.encode()
+    return struct.pack(">H", len(t)) + t
+
+
+class Lacze:
+    """Najprostszy klient MQTT 3.1.1: wysyła i odbiera jeden temat."""
+
+    def __init__(self, adres, szyfr, odbior, tls=True):
+        self.adres, self.sz, self.odbior, self.tls = adres, szyfr, odbior, tls
+        self.dziala, self.ok, self.kolejka = True, False, queue.Queue(2)
+        threading.Thread(target=self.petla, daemon=True).start()
+
+    def wyslij(self, b):
+        if self.ok:
+            try:
+                self.kolejka.put_nowait(b)
+            except queue.Full:  # wolne łącze: stara próbka przepada, bo za chwilę będzie nowsza
+                pass
+
+    def petla(self):
+        przerwa = 2
+        while self.dziala:
+            try:
+                self.polaczenie()
+                przerwa = 2
+            except Exception as e:
+                self.blad = repr(e)
+            self.ok = False
+            t = time.monotonic() + przerwa
+            while self.dziala and time.monotonic() < t:
+                time.sleep(.2)
+            przerwa = min(60, przerwa * 2)
+
+    def polaczenie(self):
+        s = socket.create_connection(self.adres, 8)
+        try:
+            if self.tls:
+                s = ssl.create_default_context().wrap_socket(s, server_hostname=self.adres[0])
+            s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            c = napis("MQTT") + bytes([4, 2]) + struct.pack(">H", 30) + napis("irx" + os.urandom(9).hex())
+            t = struct.pack(">H", 1) + napis(self.sz.temat) + b"\0"
+            s.sendall(b"\x10" + dlugosc(len(c)) + c + b"\x82" + dlugosc(len(t)) + t)
+            s.settimeout(.1)
+            buf, ping, slychac = b"", time.monotonic(), time.monotonic()
+            while self.dziala:
+                try:
+                    while True:
+                        b = self.kolejka.get_nowait()
+                        c = napis(self.sz.temat) + b
+                        s.settimeout(8)
+                        s.sendall(b"\x30" + dlugosc(len(c)) + c)
+                        s.settimeout(.1)
+                except queue.Empty:
+                    pass
+                teraz = time.monotonic()
+                if teraz - ping > 12:
+                    ping = teraz
+                    s.sendall(b"\xc0\0")
+                if teraz - slychac > 40:
+                    raise TimeoutError("cisza")
+                try:
+                    b = s.recv(8192)
+                except (TimeoutError, ssl.SSLWantReadError):
+                    continue
+                if not b:
+                    raise ConnectionError("rozłączono")
+                slychac, buf = time.monotonic(), self.pakiety(buf + b)
+        finally:
+            s.close()
+
+    def pakiety(self, buf):
+        """Wyjmuje całe pakiety, a niedokończony zostawia."""
+        while len(buf) >= 2:
+            n = p = 0
+            while True:
+                if 1 + p >= len(buf):
+                    return buf
+                n |= (buf[1 + p] & 127) << 7 * p
+                p += 1
+                if not buf[p] & 128:
+                    break
+                if p > 3:
+                    raise ValueError("zły pakiet")
+            if n > 60000:
+                raise ValueError("za duży pakiet")
+            if len(buf) < 1 + p + n:
+                return buf
+            typ, c, buf = buf[0] >> 4, buf[1 + p:1 + p + n], buf[1 + p + n:]
+            if typ == 2 and c[1:2] != b"\0":
+                raise ConnectionError(f"odmowa {c[1:2]}")
+            if typ == 9:
+                self.ok = True
+            elif typ == 3 and len(c) > 2:
+                self.odbior(c[2 + struct.unpack(">H", c[:2])[0]:])
+        return buf
+
+
+class Druzyna:
+    def __init__(self, ust, posrednicy=POSREDNICY, tls=True):
+        self.ust, self.pos, self.tls = ust, posrednicy, tls
+        self.klucz, self.sz, self.lacza, self.id = None, None, [], os.urandom(6).hex()
+        self.nr, self.wysl, self.dane, self.t = 0, -9.0, None, -99.0
+        self.widziane = {}
+
+    @property
+    def wl(self):
+        return bool(self.lacza)
+
+    def pilnuj(self, sesja):
+        """Łączy się tylko podczas sesji i tylko wtedy, gdy użytkownik to włączył i podał hasło."""
+        h = str(self.ust.get("zesp_haslo") or "").strip()
+        k = h if sesja and self.ust.get("zesp") and len(h) >= MIN_HASLO else None
+        if k != self.klucz:
+            for l in self.lacza:
+                l.dziala = False
+            self.klucz, self.lacza, self.dane = k, [], None
+            if k:
+                self.sz = Szyfr(k)
+                self.lacza = [Lacze(a, self.sz, self.odbior, self.tls) for a in self.pos]
+
+    def opis(self):
+        n = sum(l.ok for l in self.lacza)
+        return "Połączono z zespołem" if n else "Łączę…" if self.lacza else ""
+
+    def wyslij(self, d):
+        t = time.monotonic()
+        if t - self.wysl < CO_ILE or not any(l.ok for l in self.lacza):
+            return
+        self.wysl, self.nr = t, self.nr + 1
+        b = self.sz.zamknij({**d, "kto_id": self.id, "nr": self.nr, "czas": time.time()})
+        for l in self.lacza:
+            l.wyslij(b)
+
+    def odbior(self, b):
+        try:
+            d = self.sz.otworz(b)
+        except Exception:
+            return
+        # Ta sama wiadomość przychodzi od dwóch pośredników; stare i powtórzone odpadają
+        if not isinstance(d, dict) or d.get("kto_id") == self.id or d.get("nr", 0) <= self.widziane.get(d.get("kto_id"), 0):
+            return
+        self.widziane[d["kto_id"]] = d["nr"]
+        if abs(time.time() - d.get("czas", 0)) < 600:
+            self.dane, self.t = jezyk.na_moj(d, "pl"), time.monotonic()
+
+    def odebrane(self, pokoj, auto):
+        """Świeże dane kierowcy tego samego auta w tej samej sesji."""
+        d = self.dane
+        return d if d and time.monotonic() - self.t < 8 and d.get("pokoj") == pokoj and d.get("auto") == auto else None

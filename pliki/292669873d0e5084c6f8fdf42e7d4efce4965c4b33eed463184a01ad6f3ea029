@@ -1,0 +1,58 @@
+"""Turns the engineer's text into something the voice reads like a person (numbers, lap times, abbreviations)."""
+import re
+
+J = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen",
+     "sixteen", "seventeen", "eighteen", "nineteen"]
+D = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]
+
+
+def slownie(n):
+    if n >= 10000:
+        return str(n)
+    if n >= 1000:
+        return J[n // 1000] + " thousand" + (" " + slownie(n % 1000) if n % 1000 else "")
+    if n >= 100:
+        return J[n // 100] + " hundred" + (" " + slownie(n % 100) if n % 100 else "")
+    return J[n] if n < 20 else D[n // 10] + ("-" + J[n % 10] if n % 10 else "")
+
+
+def _sekundy(s):
+    """Seconds in a lap time: 05 -> oh five."""
+    return ("oh " if len(s) > 1 and s[0] == "0" else "") + slownie(int(s))
+
+
+def _ulamek(m):
+    c, u, rzecz = int(m[1]), m[2], m[3] or ""
+    if rzecz.strip() == "seconds" and len(u) == 1:
+        if u == "0":
+            return slownie(c) + (" second" if c == 1 else " seconds")
+        if c == 0:  # drivers think in tenths
+            return "a tenth" if u == "1" else "half a second" if u == "5" else slownie(int(u)) + " tenths"
+    if rzecz.strip() == "seconds" and c == 0 and u[0] == "0":
+        return "a few hundredths" if u != "00" else "nothing"
+    if not u.strip("0"):
+        r = rzecz if c != 1 else rzecz.replace("laps", "lap").replace("liters", "liter")
+        return slownie(c) + r
+    return slownie(c) + " point " + " ".join(J[int(x)] for x in u.rstrip("0")) + rzecz
+
+
+def czytaj(t):
+    t = t.replace(" · ", ", ")
+    t = re.sub(r"\b(\d{1,2}):([0-5]\d)\.(\d)\d*\b", lambda m: f"{slownie(int(m[1]))} {_sekundy(m[2])} point {J[int(m[3])]}", t)
+    t = re.sub(r"\b([Tt]urns) (\d+)-(\d+)", r"\1 \2 and \3", t)
+    t = re.sub(r"(?<=\d)(?=[A-C]\b)", " ", t)
+    t = re.sub(r"\bT(\d+)\b", r"turn \1", t)
+    t = re.sub(r"\b((?!P\d)[A-Z]{1,4})(?=\d)", r"\1 ", t)  # GT3 -> GT three
+    t = re.sub(r"#(?=\d)", "number ", t)
+    t = re.sub(r"(?<=\d) ?kPa\b", " kilopascals", t)
+    t = re.sub(r"(?i)\biRacing\b", "eye racing", t)
+    t = re.sub(r"(?i)\bABS\b", "A B S", t)
+    t = re.sub(r"\s*%", " percent", t)
+    t = re.sub(r"(?<=\d) ?L\b", " liters", t)
+    t = re.sub(r"(?<=\d) ?km/h\b", " kilometers per hour", t)
+    t = re.sub(r"(?<=\d) ?m\b", " meters", t)
+    t = re.sub(r"(\d)°(?: ?C\b)?", r"\1 degrees", t)
+    t = re.sub(r"\b(\d+)x\b", lambda m: slownie(int(m[1])) + " x", t)
+    t = re.sub(r"\bP(\d+)\b", lambda m: "P " + slownie(int(m[1])), t)
+    t = re.sub(r"(\d+)\.(\d{1,2})( (?:seconds|liters|laps)\b)?", _ulamek, t)
+    return re.sub(r"\d+", lambda m: slownie(int(m[0])), t)

@@ -1,0 +1,49 @@
+"""Makes dry messages sound like a person on the radio. Numbers and meaning stay the same. Urgent spotter calls skip this file."""
+import random
+import re
+
+ZDANIA = [(re.compile(w), z) for w, z in [
+    (r"Car ahead (\S+), (\S+) seconds\.", r"\1 is \2 seconds ahead."),
+    (r"Car behind (\S+), (\S+) seconds\.", r"\1 is \2 seconds behind."),
+    (r"Car (ahead|behind) (\S+), (tires have|due|could|is|should|no idea)", r"\2 \1, \3"),
+    (r"Leader (\S+), (\S+) seconds\.", r"The leader is \1, \2 seconds up the road."),
+    (r"Time remaining: ([^.]*)\.", lambda m: m[1][0].upper() + m[1][1:] + " remaining."),
+    (r"Stint: ", "You're into "),
+    (r"Fuel (\S+ liters)\. Using (\S+) per lap", r"You have \1 of fuel. You're using \2 per lap"),
+    (r"Average fuel usage (\S+) liters per lap", r"You're averaging \1 liters per lap"),
+    (r"Incident points: (\d+), limit (\d+)\.", r"You're at \1x, the limit is \2."),
+    (r"Incident points: (\d+)\.", r"You're at \1x."),
+]]
+POCZATKI = [(re.compile(w), z) for w, z in [
+    (r"^I didn't get that\. Say again\.", ["Say again?", "Didn't catch that, say again.", "Come again?"]),
+    (r"^You're P(\d+)\.", [r"You're P\1.", r"Okay, you're P\1.", r"That's P\1."]),
+    (r"^(\S+) is within range, (\S+) seconds\.", [r"\1 is right in front of you, \2 seconds."]),
+    (r"^Last lap\.$", ["Last lap. Bring it home.", "Last lap. See you at the finish."]),
+    (r"^About three laps of fuel left", ["You've got about three laps of fuel left"]),
+    (r"^iRacing didn't accept that change\.", ["That didn't go through, the sim didn't take it."]),
+    (r"^Okay, I'll only talk when you ask\.", ["Copy, going quiet."]),
+    (r"^Okay, I'm back on the radio\.", ["Okay, I'm back with you."]),
+    (r"^You're leading\.", ["You're leading.", "You're the leader, keep it up."]),
+]]
+PRZYJETE = ["Copy.", "Got it.", "Okay.", "Copy that."]
+
+
+def potwierdzenie(m, los):
+    """'Copy that. Pit stop: fuel 44 liters, four tires.' -> 'Copy. 44 liters and four tires.'"""
+    cz = m[1].replace("fuel ", "").replace("tires: ", "").split(", ")
+    t = cz[0] if len(cz) == 1 else ", ".join(cz[:-1]) + " and " + cz[-1]
+    return f"{los.choice(PRZYJETE)} {t[0].upper() + t[1:]}."
+
+
+def ustyluj(t, kobieta, los=random):
+    t = re.sub(r"^Copy that\. Pit stop: (.*)\.$", lambda m: potwierdzenie(m, los), t)
+    t = re.sub(r"^Copy that\.", lambda m: los.choice(PRZYJETE), t)
+    for w, z in ZDANIA:
+        t = w.sub(z, t)
+    for w, z in POCZATKI:
+        if w.search(t):
+            return w.sub(los.choice(z), t, count=1)
+    return t
+
+
+PROBKA = "Hi, this is your engineer. Do you read me okay? Then let's go racing, I'll take care of the rest."
