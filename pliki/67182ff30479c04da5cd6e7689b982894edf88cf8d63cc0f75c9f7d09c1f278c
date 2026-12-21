@@ -1,0 +1,549 @@
+"""Spotter na ekranie: czarny tor z lewej i z prawej, a w nim pomarańczowy pasek po stronie, po której jedzie auto. Pokazuje,
+jak daleko z przodu albo z tyłu jest sąsiad. Osobny wątek z własnym połączeniem czyta każdą klatkę
+telemetrii (60 na sekundę), więc kreska nie czeka na resztę programu."""
+import os
+import re
+import sys
+import threading
+import time
+import traceback
+from collections import deque
+
+import glos
+import irsdk
+from PySide6.QtCore import QObject, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QGuiApplication, QPainter, QPainterPath
+from PySide6.QtWidgets import QWidget
+
+KOLOR = "#f5a830"
+PUSTA = (None,)  # druga strona pusta: sam czarny tor
+AUTO = 4.8  # długość auta w metrach
+GASNIE = .1  # sekundy zanikania po zwolnieniu strony
+ILE = {2: (1, 0), 3: (0, 1), 4: (1, 1), 5: (2, 0), 6: (0, 2)}  # CarLeftRight -> auta z lewej i z prawej
+
+
+class Odleglosci:
+    """Równe odległości do sąsiadów. Pozycje rywali gra odtwarza z pakietów sieciowych: potrafią stać przez kilka klatek
+    i drgać, a przy 250 km/h jedna spóźniona klatka to ponad metr. Każde auto dostaje więc pozycję na tę samą chwilę."""
+
+    def __init__(self):
+        self.auto, self.wzgl, self.t = {}, {}, None
+
+    def pozycja(self, i, x, t):
+        """Ułamek okrążenia w chwili t, także gdy gra powtórzyła starą wartość."""
+        a = self.auto.get(i)
+        if a is None or t - a[1] > .5:
+            self.auto[i] = [x, t, 0.0]
+            return x
+        if x != a[0]:
+            d, dt = (x - a[0] + .5) % 1 - .5, t - a[1]
+            if dt > 0:
+                v = d / dt
+                a[2] = v if not a[2] or abs(v - a[2]) > .02 else a[2] + (v - a[2]) * min(1, dt / .1)
+            a[0], a[1] = x, t
+            return x
+        return x + a[2] * min(t - a[1], .15)
+
+    def krok(self, t, ja, p, dl, pomin):
+        """Zwraca {auto: metry} w promieniu 20 m, dodatnie z przodu."""
+        if self.t is None or not 0 <= t - self.t < .5:
+            self.auto, self.wzgl = {}, {}
+        elif t == self.t:  # ta sama klatka jeszcze raz
+            return {i: w[0] for i, w in self.wzgl.items() if abs(w[0]) < 20}
+        dt, self.t = 0 if self.t is None else t - self.t, t
+        m, nowe = self.pozycja(ja, p[ja], t), {}
+        for i, x in enumerate(p):
+            if i == ja or x < 0 or abs((x - p[ja] + .5) % 1 - .5) * dl > 60 or pomin(i):
+                continue
+            z = ((self.pozycja(i, x, t) - m + .5) % 1 - .5) * dl
+            w = self.wzgl.get(i)
+            if w is None or abs(z - (g := w[0] + w[1] * dt)) > 3:
+                nowe[i] = (z, 0.0)
+            else:  # filtr z prędkością: wygładza drgania, a nie spóźnia się za równo jadącym autem
+                r = z - g
+                nowe[i] = (g + .3 * r, w[1] + .05 * r / max(dt, .005))
+        self.wzgl = nowe
+        return {i: w[0] for i, w in nowe.items() if abs(w[0]) < 20}
+
+
+class Zapis:
+    """Ostatnie mijania do pliku spotter.csv na tym komputerze, żeby dało się sprawdzić dokładność pasków."""
+    MAKS = 4_000_000
+
+    def __init__(self, plik):
+        self.plik, self.buf, self.ogon = plik, deque(maxlen=1800), 0
+
+    def krok(self, t, clr, m, p, odl, dl):
+        if clr > 1:
+            self.ogon = 60
+        elif not self.ogon:
+            while len(self.buf) > 60:
+                self.buf.popleft()
+        self.buf.append(f"{t:.4f};{clr};{m:.7f};" + ";".join(f"{i}:{((p[i] - m + .5) % 1 - .5) * dl:.2f}:{d:.2f}" for i, d in odl.items()))
+        if clr < 2 and self.ogon:
+            self.ogon -= 1
+            if not self.ogon:
+                self.na_dysk()
+
+    def na_dysk(self):
+        w, _ = "\n".join(self.buf) + "\n\n", self.buf.clear()
+        try:
+            duzy = os.path.exists(self.plik) and os.path.getsize(self.plik) > self.MAKS
+            with open(self.plik, "w" if duzy else "a", encoding="utf-8") as f:
+                f.write(w)
+        except OSError:
+            pass
+
+
+class Strony:
+    """Gra mówi tylko, które strony są zajęte. Które to auto, wynika z odległości i z tego, gdzie było wcześniej."""
+
+    def __init__(self):
+        self.gdzie = {}
+
+    def krok(self, clr, odl):
+        """odl: {auto: metry, dodatnie z przodu}. Zwraca (lewa, prawa): None = pusto, inaczej lista metrów
+        (pusta, gdy strona jest zajęta, ale żadne auto nie pasuje)."""
+        self.gdzie = {i: g for i, g in self.gdzie.items() if i in odl and abs(odl[i]) <= 15}
+        nl, np = ILE.get(clr, (0, 0))
+        if not nl and not np:
+            return None, None
+        kand = sorted((i for i in odl if abs(odl[i]) < 12), key=lambda i: abs(odl[i]))[:6]
+
+        def koszt(i, g):
+            b = self.gdzie.get(i)  # zapamiętana strona wygrywa, dopóki drugie auto nie pasuje dużo lepiej
+            return abs(odl[i]) + (0 if b is None else -1.5 if b == g else 6)
+        if nl and np:
+            pary = [(koszt(a, "L") + koszt(b, "P"), a, b) for a in kand for b in kand if a != b]
+            if pary:
+                _, a, b = min(pary)
+                w = {"L": [a], "P": [b]}
+            else:  # widać tylko jedno z dwóch aut
+                g = self.gdzie.get(kand[0], "L") if kand else "L"
+                w = {g: kand[:1], "P" if g == "L" else "L": []}
+        else:
+            g = "L" if nl else "P"
+            w = {g: sorted(kand, key=lambda i: koszt(i, g))[:nl or np]}
+        for g, l in w.items():
+            for i in l:
+                self.gdzie[i] = g
+        return tuple([odl[i] for i in w[g]] if g in w else None for g in "LP")
+
+
+class Wyjazd:
+    """Jedna strona ekranu. Gra zwalnia stronę, gdy auto przestaje się zazębiać, a pasek jest wtedy jeszcze na torze.
+    Tu jedzie dalej w tę samą stronę, aż cały zniknie za krawędzią, i dopiero potem tor gaśnie."""
+    CZAS = .5  # najdłużej tyle trwa wyjazd, także gdy auto zostało tuż za mną
+
+    def __init__(self):
+        self.hist, self.wyj, self.t = deque(maxlen=12), [], None  # hist: (czas, odległości); wyj: [odległość, prędkość]
+
+    def zeruj(self):
+        self.hist.clear()
+        self.wyj = []
+
+    def predkosc(self, d):
+        """Metry na sekundę auta, które było ostatnio w odległości d."""
+        t1, x = self.hist[-1][0], d
+        for t, l in reversed(self.hist):
+            k = min(l, key=lambda q: abs(q - x), default=None)
+            if k is None or abs(k - x) > 1:
+                break
+            t0, x = t, k
+        else:
+            t0 = self.hist[0][0]
+        return (d - x) / (t1 - t0) if t1 - t0 > .03 else 0.0
+
+    def krok(self, t, auta, zasieg):
+        """auta: None = strona wolna, inaczej odległości w metrach. Zwraca to, co narysować, albo None, gdy można gasić."""
+        dt, self.t = 0.0 if self.t is None else min(.1, max(0.0, t - self.t)), t
+        kon = zasieg + AUTO / 2
+        wolne, zostaly = list(auta or ()), []
+        for d in self.hist[-1][1] if self.hist else ():
+            k = min(wolne, key=lambda q: abs(q - d), default=None)
+            if k is not None and abs(k - d) < 2:
+                wolne.remove(k)
+            elif abs(d) >= AUTO / 2:  # bliżej: auto odjechało w bok, a nie do przodu albo do tyłu, więc pasek po prostu gaśnie
+                zostaly.append(d)
+        for d in zostaly:
+            zn = 1 if d > 0 else -1
+            self.wyj.append([d, zn * max(zn * self.predkosc(d), (kon - abs(d)) / self.CZAS)])
+        self.wyj = [w for w in self.wyj if abs(w[0]) < kon]  # ostatnia klatka wyjazdu to już pusty tor
+        for w in self.wyj:
+            w[0] = max(-kon, min(kon, w[0] + w[1] * dt))
+        self.wyj = [w for w in self.wyj if all(abs(w[0] - d) > 2 for d in auta or ())]
+        if auta is None:
+            self.hist.clear()
+            return tuple(w[0] for w in self.wyj) or None
+        self.hist.append((t, tuple(auta)))
+        g = kon - .14 * zasieg  # dopóki auto jest obok, zawsze widać choć koniec paska
+        return tuple(max(-g, min(g, d)) for d in auta) + tuple(w[0] for w in self.wyj)
+
+
+def mijanie(t):
+    """Udawane mijanie do podglądu i trybu demo: (clr, odległości)."""
+    t %= 12
+    a, b = -9 + 3.2 * t, 8 - 3.0 * (t - 4)  # z lewej ktoś mnie wyprzedza, z prawej ja wyprzedzam
+    odl = {1: a, 2: b}
+    l, p = abs(a) < 6, 4 <= t and abs(b) < 6
+    if t > 9.2:  # na końcu dwa auta z lewej
+        odl = {3: 6 - 3.4 * (t - 9.2), 4: -1 + .8 * (t - 9.2)}
+        return 5, odl
+    return 4 if l and p else 2 if l else 3 if p else 1, odl
+
+
+class Zrodlo:
+    """Dane z gry przez własne połączenie: pyirsdk nie może być używany przez dwa wątki naraz."""
+
+    def __init__(self):
+        self.ir, self.dl, self.dl_t, self.sesja = irsdk.IRSDK(), 0.0, -99, None
+        self.proba = -99
+        self.rowno, self.zapis = Odleglosci(), Zapis(os.path.join(glos.DANE, "spotter.csv"))
+
+    def klatka(self, teraz):
+        """Czeka na następną klatkę gry. Zwraca (clr, odległości) albo None, gdy nic nie pokazywać."""
+        ir = self.ir
+        if not (ir.is_initialized and ir.is_connected):
+            if ir.is_initialized:
+                ir.shutdown()
+            if teraz - self.proba < 1:
+                time.sleep(.05)
+                return None
+            self.proba = teraz
+            if not ir.startup() or not ir.is_connected:
+                return None
+        ir.freeze_var_buffer_latest()
+        return self.czytaj(ir, teraz)
+
+    def czytaj(self, ir, teraz):
+        if teraz - self.dl_t > 5 or ir["SessionUniqueID"] != self.sesja:
+            self.dl_t, self.sesja = teraz, ir["SessionUniqueID"]
+            m = re.match(r"\s*([\d.]+)\s*(mi)?", str((ir["WeekendInfo"] or {}).get("TrackLength") or ""))
+            self.dl = float(m[1]) * (1609.34 if m[2] else 1000) if m else 0.0
+        clr = ir["CarLeftRight"] or 0
+        if not ir["IsOnTrack"] or ir["OnPitRoad"] or ir["IsReplayPlaying"]:
+            return (1, {}) if ir["IsOnTrack"] else None
+        ja, p, al, pow_ = ir["PlayerCarIdx"] or 0, ir["CarIdxLapDistPct"], ir["CarIdxOnPitRoad"], ir["CarIdxTrackSurface"]
+        if not p or not self.dl or p[ja] < 0:
+            return clr, {}
+        t = ir["SessionTime"]
+        # Liczone także, gdy nikogo nie ma obok, więc pasek od pierwszej chwili stoi we właściwym miejscu
+        odl = self.rowno.krok(teraz if t is None else t, ja, p, self.dl,
+                              lambda i: bool(al and al[i]) or bool(pow_ and pow_[i] < 0))
+        if odl or self.zapis.ogon:
+            self.zapis.krok(teraz if t is None else t, clr, p[ja], p, odl, self.dl)
+        return clr, odl
+
+    def zamknij(self):
+        try:
+            self.ir.shutdown()
+        except Exception:
+            pass
+
+
+class Kreska(QWidget):
+    """Jedna strona: prosty pasek bez poświaty. Okno jest cały czas pokazane, tylko puste, bo pokazywanie trwa i potrafi zabrać fokus grze."""
+
+    def __init__(self, nazwa):
+        super().__init__()
+        self.setWindowFlags(Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus
+                            | Qt.WindowTransparentForInput | Qt.NoDropShadowWindowHint)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.setWindowTitle("Inżynier spotter " + nazwa)
+        self.auta, self.sila, self.moc = None, 0.0, 1.0
+        self.rozm = None
+
+    def uklad(self, x, y, h, szer, moc, zasieg):
+        """x: środek kreski, y: środek wysokości, w punktach ekranu."""
+        m = 2
+        r = (x - szer // 2 - m, y - h // 2 - m, szer + 2 * m, h + 2 * m)
+        self.h, self.szer, self.m, self.zasieg = h, szer, m, zasieg
+        kl = (h, szer, moc, zasieg, self.devicePixelRatioF())
+        if (r[2], r[3]) != (self.width(), self.height()):
+            self.setFixedSize(r[2], r[3])
+        if (self.x(), self.y()) != r[:2]:
+            self.move(*r[:2])
+        if kl != self.rozm:
+            self.rozm = kl
+            self.moc = moc / 100
+            self.update()
+
+    def pokaz(self, auta, sila):
+        if auta == self.auta and sila == self.sila:
+            return
+        self.auta, self.sila = auta, sila
+        self.repaint()  # od razu, bez czekania w kolejce zdarzeń
+
+    kompakt = False
+
+    def paintEvent(self, _):
+        if self.auta is None or self.sila <= 0:
+            return
+        if self.kompakt:
+            self.maluj_kompakt()
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setOpacity(self.sila * self.moc)
+        s, h, m = self.szer, self.h, self.m
+        p.setBrush(QColor(6, 6, 8, 235))
+        p.drawRoundedRect(QRectF(m, m, s, h), s / 2, s / 2)
+        if self.auta == PUSTA:
+            return
+        o = max(1.5, s * .14)  # czarna obwódka wokół paska
+        w, gora, dol = s - 2 * o, m + o, m + h - o
+        dl = AUTO / (2 * self.zasieg) * (dol - gora)
+        p.setBrush(QColor(KOLOR))
+        tor = QPainterPath()
+        tor.addRoundedRect(QRectF(m + o, gora, w, dol - gora), w / 2, w / 2)
+        p.setClipPath(tor)  # pasek wsuwa się pod krawędź toru
+        for d in self.auta or (0,):  # strona zajęta, a auta nie widać w danych: pasek na środku
+            y = m + h / 2 - d / self.zasieg * (dol - gora) / 2
+            p.drawRoundedRect(QRectF(m + o, y - dl / 2, w, dl), w / 2, w / 2)
+
+
+def _kompakt_kreska(self):
+    """Wygląd Kompakt: prostokątny ciemny tor i pomarańczowy pasek bez zaokrągleń."""
+    p = QPainter(self)
+    p.setPen(Qt.NoPen)
+    p.setOpacity(self.sila * self.moc)
+    s, h, m = self.szer, self.h, self.m
+    p.setBrush(QColor(10, 10, 12, 235))
+    p.drawRect(QRectF(m, m, s, h))
+    if self.auta == PUSTA:
+        return
+    o = max(1.0, s * .1)
+    w, gora, dol = s - 2 * o, m + o, m + h - o
+    dl = AUTO / (2 * self.zasieg) * (dol - gora)
+    p.setClipRect(QRectF(m + o, gora, w, dol - gora))
+    p.setBrush(QColor("#ff9800"))
+    for d in self.auta or (0,):
+        y = m + h / 2 - d / self.zasieg * (dol - gora) / 2
+        p.drawRect(QRectF(m + o, y - dl / 2, w, dl))
+
+
+Kreska.maluj_kompakt = _kompakt_kreska
+
+
+class Belka(QWidget):
+    """Kompakt: pozioma belka nad kreskami. Czerwony pasek rośnie od krawędzi po stronie, gdzie jest auto, tym dłuższy,
+    im bardziej auta na siebie zachodzą; pośrodku liczba: ile procent długości auta zachodzi."""
+
+    def __init__(self):
+        super().__init__()
+        self.setWindowFlags(Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus
+                            | Qt.WindowTransparentForInput | Qt.NoDropShadowWindowHint)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.setWindowTitle("Inżynier spotter belka")
+        self.dane, self.moc, self.zasieg = ((None, 0.0), (None, 0.0)), 1.0, 7
+
+    def uklad(self, x0, x1, y_gory, moc, zasieg):
+        w, h = max(40, x1 - x0), 26
+        r = (x0, y_gory - h - 4, w, h)
+        if (r[2], r[3]) != (self.width(), self.height()):
+            self.setFixedSize(r[2], r[3])
+        if (self.x(), self.y()) != r[:2]:
+            self.move(*r[:2])
+        self.moc, self.zasieg = moc / 100, zasieg
+
+    @staticmethod
+    def zachodzi(auta):
+        """Ułamek długości auta, który zachodzi na moje (0..1), dla najbliższego auta po tej stronie."""
+        if not auta or auta == PUSTA:
+            return 0.0
+        return max(0.0, 1 - min(abs(d) for d in auta) / AUTO)
+
+    def pokaz(self, dane):
+        if dane != self.dane:
+            self.dane = dane
+            self.repaint()
+
+    def paintEvent(self, _):
+        (la, ls), (pa, ps) = self.dane
+        sila = max(ls, ps)
+        if sila <= 0:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setOpacity(sila * self.moc)
+        W, H = self.width(), self.height()
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(10, 10, 12, 235))
+        p.drawRect(QRectF(0, 0, W, H))
+        srodek = 34
+        pol = (W - srodek) / 2 - 8
+        for strona, auta in ((0, la), (1, pa)):
+            u = self.zachodzi(auta)
+            if u <= 0:
+                continue
+            p.setBrush(QColor("#e0141e"))
+            dl = max(H * .5, pol * u)
+            x = 6 if strona == 0 else W - 6 - dl
+            p.drawRoundedRect(QRectF(x, H / 2 - 5, dl, 10), 5, 5)
+        u = max(self.zachodzi(la), self.zachodzi(pa))
+        if u > 0:
+            p.setBrush(QColor(10, 10, 12))
+            p.drawRoundedRect(QRectF(W / 2 - srodek / 2, 3, srodek, H - 6), (H - 6) / 2, (H - 6) / 2)
+            f = QFont("IRX Inter SB")
+            f.setPixelSize(13)
+            p.setFont(f)
+            p.setPen(QColor("#f4f4f6"))
+            p.drawText(QRectF(W / 2 - srodek / 2, 0, srodek, H), Qt.AlignCenter, f"{round(u * 100)}")
+
+
+class Radar(QObject):
+    """Łączy wątek z danymi i dwie kreski."""
+    s_dane = Signal()
+
+    def __init__(self, ust):
+        super().__init__()
+        self.ust, self.watek, self.dziala = ust, None, False
+        self.demo, self.podglad_do, self.podglad_od = False, 0.0, 0.0
+        self.dane, self.czeka, self.widac_ = ((None, 0.0), (None, 0.0)), False, True
+        self.kreski, self.opozn, self.belka = None, 0.0, None
+        self.s_dane.connect(self.rysuj, Qt.QueuedConnection)
+        a = QGuiApplication.instance()
+        for s in (a.screenAdded, a.screenRemoved, a.primaryScreenChanged):
+            s.connect(lambda *_: self.uloz())
+
+    # --- okna -------------------------------------------------------------------
+    def ekran(self):
+        n = self.ust["rad_ekran"]
+        return next((s for s in QGuiApplication.screens() if s.name() == n), None) or QGuiApplication.primaryScreen()
+
+    def podglad_trwa(self):
+        return time.monotonic() < self.podglad_do
+
+    def uloz(self):
+        """Po zmianie ustawień albo ekranów: okna na miejsce, wątek włączony lub wyłączony."""
+        chce = bool(self.ust["poznany"] and self.ust["rad"]) or self.podglad_trwa()
+        if not chce:
+            self.stop()
+            return
+        e, u = self.ekran().geometry(), self.ust
+        if self.kreski is None:
+            self.kreski = (Kreska("lewy"), Kreska("prawy"))
+        kompakt = False  # spotter na ekranie zostaje klasyczny w każdym wyglądzie
+        y = e.top() + round(e.height() * u["rad_pion"] / 100)
+        h = round(e.height() * u["rad_wys"] / 100)
+        xs = []
+        for k, zn in zip(self.kreski, (-1, 1)):
+            x = e.left() + e.width() // 2 + zn * round(e.width() * u["rad_odstep"] / 100)
+            xs.append(x)
+            if k.kompakt != kompakt:
+                k.kompakt = kompakt
+                k.update()
+            k.uklad(x, y, h, int(u["rad_szer"]), u["rad_moc"], u["rad_zasieg"])
+            if not k.isVisible():
+                k.show()
+        if kompakt:  # Kompakt: nad kreskami belka z czerwonymi paskami i zachodzeniem aut w procentach
+            if self.belka is None:
+                self.belka = Belka()
+            sz = int(u["rad_szer"]) // 2 + 2  # belka sięga zewnętrznych krawędzi kresek
+            self.belka.uklad(xs[0] - sz, xs[1] + sz, y - h // 2, u["rad_moc"], u["rad_zasieg"])
+            if not self.belka.isVisible():
+                self.belka.show()
+        elif self.belka is not None:
+            self.belka.close()
+            self.belka.deleteLater()
+            self.belka = None
+        if not self.dziala:
+            self.dziala = True
+            self.watek = threading.Thread(target=self.petla, args=(object(),), daemon=True)
+            self.watek.start()
+
+    def stop(self):
+        self.dziala = False
+        for k in list(self.kreski or ()) + ([self.belka] if self.belka else []):
+            k.close()
+            k.deleteLater()
+        self.kreski = self.belka = None
+
+    def widac(self, tak):
+        self.widac_ = tak
+
+    def okna(self):
+        return list(self.kreski or ()) + ([self.belka] if self.belka else [])
+
+    def podglad(self, sek=12):
+        t = time.monotonic()
+        if t >= self.podglad_do:
+            self.podglad_od = t
+        self.podglad_do = max(self.podglad_do, t + sek)
+        self.uloz()
+
+    def rysuj(self):
+        self.czeka = False  # najpierw flaga, żeby nowsza klatka mogła się zgłosić
+        d = self.dane
+        if self.kreski:
+            for k, (a, s) in zip(self.kreski, d):
+                k.pokaz(a, s)
+        if self.belka:
+            self.belka.pokaz(d)
+
+    # --- wątek --------------------------------------------------------------------
+    def petla(self, ja):
+        self.ja = ja
+        zr, st, ost, blad, zwol, wyj = Zrodlo(), Strony(), [None, None], set(), [-9.0, -9.0], (Wyjazd(), Wyjazd())
+        while self.dziala and self.ja is ja:
+            try:
+                t = time.monotonic()
+                if t < self.podglad_do:
+                    w = mijanie(t - self.podglad_od)
+                    time.sleep(.015)
+                elif self.demo:
+                    w = mijanie(t) if t % 24 < 12 else (1, {})
+                    time.sleep(.015)
+                else:
+                    w = zr.klatka(t)
+                    t = time.monotonic()  # czekanie na klatkę nie może zjadać zanikania
+                pokaz = t < self.podglad_do or self.widac_ and (self.ust["rad_tylko"] != "overlay" or self.ust["overlay"])
+                s = st.krok(*w) if w and pokaz else (None, None)
+                if w and pokaz:
+                    s = tuple(x.krok(t, q, self.ust["rad_zasieg"]) for x, q in zip(wyj, s))
+                else:
+                    wyj[0].zeruj(), wyj[1].zeruj()
+                wyn = []
+                for n in (0, 1):
+                    if s[n] is not None:
+                        # Dwa centymetry to mniej niż punkt na ekranie, więc drobniejszych zmian nie rysujemy
+                        ost[n], zwol[n] = tuple(round(x * 50) / 50 for x in s[n]), t
+                        wyn.append((ost[n], 1.0))
+                    else:
+                        a = max(0.0, 1 - (t - zwol[n]) / GASNIE) if ost[n] is not None else 0.0
+                        wyn.append((ost[n], round(a, 2)) if a > 0 else (None, 0.0))
+                        if a <= 0:
+                            ost[n] = None
+                # Gdy ktoś jest z jednej strony, po drugiej widać pusty tor, tak jak na parze wskaźników
+                for n in (0, 1):
+                    if wyn[n][0] is None and wyn[1 - n][0] is not None:
+                        wyn[n] = (PUSTA, wyn[1 - n][1])
+                if tuple(wyn) != self.dane:
+                    self.dane = tuple(wyn)
+                    if not self.czeka:  # najwyżej jedno zgłoszenie w kolejce okna
+                        self.czeka = True
+                        self.s_dane.emit()
+            except Exception as e:
+                if repr(e) not in blad:
+                    blad.add(repr(e))
+                    print("spotter na ekranie:", flush=True)
+                    traceback.print_exc()
+                time.sleep(.5)
+        zr.zamknij()
+
+
+def ekrany():
+    """Lista monitorów do wyboru: (nazwa, opis)."""
+    w = [("", "Główny ekran")]
+    for n, s in enumerate(QGuiApplication.screens(), 1):
+        g, d = s.geometry(), s.devicePixelRatio()
+        op = " ".join(x for x in (s.manufacturer(), s.model()) if x) or s.name().replace("\\\\.\\", "")
+        w.append((s.name(), f"{n}. {op}, {round(g.width() * d)}×{round(g.height() * d)}"))
+    return w
+
+
+if sys.getswitchinterval() > .002:
+    sys.setswitchinterval(.002)  # wątek z klatką gry krócej czeka na swoją kolej

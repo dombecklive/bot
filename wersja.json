@@ -1,13 +1,11 @@
 {
-"wersja": "1.12.0",
+"wersja": "1.12.1",
 "baza": 1,
 "opis": [
-"Nowy wygląd okienek do wyboru: Kompakt (Ustawienia → Overlay w iRacing → Wygląd okienek). Zmienia Wyniki, Relative, Pogodę, Paliwo i paski spottera; klasyczny wygląd zostaje bez zmian",
-"Flagi krajów kierowców w Wynikach i Relative (wygląd Kompakt)"
+"Wygląd Kompakt bliżej wzoru: szare tło, zaokrąglone okienko paliwa, jaśniejsze wiersze; spotter na ekranie zostaje klasyczny w każdym wyglądzie"
 ],
 "opis_en": [
-"New overlay style to choose: Compact (Settings → iRacing overlay → Overlay style). It changes Standings, Relative, Weather, Fuel and the spotter bars; the Classic style stays as it was",
-"Driver country flags in Standings and Relative (Compact style)"
+"Compact style closer to the reference: grey background, rounded fuel overlay, lighter rows; the on-screen spotter stays classic in every style"
 ],
 "pliki": {
 "__pycache__/ai.cpython-312.pyc": [
@@ -15,7 +13,7 @@
 23872
 ],
 "__pycache__/aktualizacja.cpython-312.pyc": [
-"52b50c0fdfc7f8ec5003830191132c1c05341d48f790252a35775046e738da52",
+"0c7e39ec49953612bd2e68472adf6e518fb0d37e53f84b40f2aecbb57317f129",
 17511
 ],
 "__pycache__/boks.cpython-312.pyc": [
@@ -47,8 +45,8 @@
 6455
 ],
 "__pycache__/inzynier.cpython-312.pyc": [
-"1347a46f35adb804d55489083abb0e97a13d193b07fc30c64dc0403d6fcd705e",
-247331
+"6c6f85f800352e0ccb386d9da030894927c0c4152b4670d28dd81546020b8cf4",
+247309
 ],
 "__pycache__/jezyk.cpython-312.pyc": [
 "0d0375f26d0698cd8cbc6c315ace28b68d090005bf27266a08d84b4fd55181c4",
@@ -67,8 +65,8 @@
 10551
 ],
 "__pycache__/motyw.cpython-312.pyc": [
-"17da14f7159fa68b5ed2e836b347129b5fddeb846e9d4766df504946080bd8d9",
-50893
+"6454be543e5da0519ef781fe138dd8e2067f738fdb3fc9b893f9c703c0efcb45",
+51993
 ],
 "__pycache__/nadwozia.cpython-312.pyc": [
 "e49c498a2017491a3113a705b02a8dab71f12c2f3ad9f98c7d379f52aee88b32",
@@ -91,8 +89,8 @@
 7995
 ],
 "__pycache__/radar.cpython-312.pyc": [
-"a013009c7cfabe5672ca37e9de6e6c409b54896e0ae92ab8c70db4fc30371a1f",
-43790
+"ebd9ee4502048b4932b31b4f3c22f3da3370b34d510ad88cd8f15fc3bb21f171",
+43725
 ],
 "__pycache__/silnik.cpython-312.pyc": [
 "f268f578f2afa06924ff5f4113d774d04ef25c77de23112f46dd260c7e2878e4",
@@ -127,7 +125,7 @@
 14690
 ],
 "aktualizacja.py": [
-"fdd07ff65c999d4960521ba6e98e7eb0e490f566cfee5e1e9f32ef8f12b2fc22",
+"4e39d0e97a52fa9bca607a3ea223ce26e4d5957ac253c5b70786dc9c4b6e78b8",
 7973
 ],
 "boks.py": [
@@ -151,7 +149,7 @@
 23654
 ],
 "en/__pycache__/aktualizacja.cpython-312.pyc": [
-"a1b18d714548e408ded661c0a33398937106a881d8e2f4e2ef575688575f2826",
+"188a2ab57935337927097926679b4129e10c99d83e04f346185f448ff374ca78",
 17653
 ],
 "en/__pycache__/boks.cpython-312.pyc": [
@@ -183,8 +181,8 @@
 5982
 ],
 "en/__pycache__/inzynier.cpython-312.pyc": [
-"b4d48ee34c02dab947b92f1de71936e2d1b5ddf79490173646c72b6f14349644",
-244919
+"0064730157ae5ed3ca2d6fb80fc19cde39628b778cfd54aaf7609094b9555dc0",
+244920
 ],
 "en/__pycache__/jezyk.cpython-312.pyc": [
 "240147da4fb7e4f2dc650036b2b105055bb3e7610469b70f46d245cb7e91b395",
@@ -203,8 +201,8 @@
 10618
 ],
 "en/__pycache__/motyw.cpython-312.pyc": [
-"8104a97f4ac08d2471600c49cb9538dadce5ca939424124fba86e651e4de58a7",
-50860
+"70acbc2b61e0304d1089c6849c2b5704ed21087d7dc8fd4885e9f5a5775d1e15",
+51960
 ],
 "en/__pycache__/nadwozia.cpython-312.pyc": [
 "1df802728a0cdb183cc13c6e0020401b233e6c2cf44108f29fd699cd848cf6f1",
@@ -227,8 +225,8 @@
 7986
 ],
 "en/__pycache__/radar.cpython-312.pyc": [
-"da853f5cab63e32adea86a0b3da3eefda48e455ae244fb2273f64493d46445f8",
-43777
+"547f111b8948a1db32f5f52251d0a170aae9787081396de5d4487f27670dcbcf",
+43712
 ],
 "en/__pycache__/silnik.cpython-312.pyc": [
 "f52925c21a188cb4f21b0cf383bf63cbfa4a12cdff10496f1062c3030b6a2f0c",
@@ -263,7 +261,7 @@
 14601
 ],
 "en/aktualizacja.py": [
-"a4340c9f1cf70526b48aa359214a0fa6799e89ec4e597c3968ccbb6ab78cf549",
+"097f40a757d841473be10695d566f77327b5b3feb1670a6aaaeb635a4e76b1cc",
 8021
 ],
 "en/boks.py": [
@@ -295,8 +293,8 @@
 5567
 ],
 "en/inzynier.py": [
-"1e26d93049b9fa0e0d1d9add6dcd0f75f6a7f8cb730f7561ed82c47f33402dd5",
-129944
+"7ff67db1fbf40bc0996cb7533f59cb692c61dbe75a3ca42e980d71dced455a71",
+129945
 ],
 "en/jezyk.py": [
 "1e5f62170597a77670883f67fad193218e986ad5caf9344314b85241402d540a",
@@ -315,8 +313,8 @@
 5338
 ],
 "en/motyw.py": [
-"62d479e1f3c22737360d13de5068312a9ac663f0ec6c3fc8e7a3c816f11ea945",
-25820
+"93f8e6f2a40a2aac5130f538c271b9c07dd261815d899562c4c58b3bfd0e4493",
+26335
 ],
 "en/nadwozia.py": [
 "76d94be919a94d71549ba21c112720b44dd263ebf798f5785abd9d02c8780e49",
@@ -339,8 +337,8 @@
 4057
 ],
 "en/radar.py": [
-"0c736a60bb828d51ce7429caee561ae7c94e87d44ee28e7f41956b95f2c143e4",
-23525
+"c6a6e860445b510867fcac80b1f7d83d88f7272ee215c639b8b1cf4cf8c3b7be",
+23564
 ],
 "en/silnik.py": [
 "f1c4b003eaa3781ec3d66ce0cbf0959aed9825a7eb8a91ff70a65db868cd719d",
@@ -411,8 +409,8 @@
 5843
 ],
 "inzynier.py": [
-"2262a44d729a91f63d29300cae2ec5f4c174a6ba114253cc4a899dd5f0dca278",
-131002
+"00dd1e39dec1b41e6c4c1a6245179364ed810ebcb4d53060eb1da95bba5b0003",
+130982
 ],
 "jezyk.py": [
 "915eb87e764dc6679e8f9b2f16240379e734a641365b6632015be35b70b4f260",
@@ -435,8 +433,8 @@
 1313590
 ],
 "motyw.py": [
-"a60838cce2d7b0a5b4cfdb1a91fdd5aaf487aa1ff8c6fc16b51cae42fb97a6e3",
-25836
+"43fbaf6c215240c96a800e78bbb15d0d756c5fcd2deeb02598f294a9fcaadb43",
+26351
 ],
 "nadwozia.py": [
 "76d94be919a94d71549ba21c112720b44dd263ebf798f5785abd9d02c8780e49",
@@ -459,8 +457,8 @@
 4069
 ],
 "radar.py": [
-"545a05e4440409f5408864371acd204257ae11a67833e69fe34407cdab73ac8f",
-23531
+"67182ff30479c04da5cd6e7689b982894edf88cf8d63cc0f75c9f7d09c1f278c",
+23570
 ],
 "silnik.py": [
 "918c82e0eec1b44817d92279f44a22a0dc60cb4d01c2f9775e23200b36e06344",
