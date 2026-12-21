@@ -1,11 +1,11 @@
 {
-"wersja": "1.12.4",
+"wersja": "1.13.0",
 "baza": 1,
 "opis": [
-"Kompakt: zaokrąglone rogi wszystkich okienek, jak w kalkulatorze paliwa"
+"Tracker incydentów nad spotterem: gdy przed tobą stoi albo wlecze się auto, czerwone paski schodzą się do środka, a pośrodku widać, za ile metrów jest wypadek (Ustawienia → Spotter)"
 ],
 "opis_en": [
-"Compact: rounded corners on all overlays, like the fuel calculator"
+"Incident tracker above the spotter: when a car is stopped or crawling ahead, red bars close in toward the middle, which shows how many meters away it is (Settings → Spotter)"
 ],
 "pliki": {
 "__pycache__/ai.cpython-312.pyc": [
@@ -13,7 +13,7 @@
 23872
 ],
 "__pycache__/aktualizacja.cpython-312.pyc": [
-"fda12976b45fde97d845d986e09b345e88ae6e7ec28e3fe6ddbdf2a9a62c00f7",
+"3e3a5824f839e9f11e3d2074755beb78b25c7dc318ace06d6dda2658fb7d5e9f",
 17511
 ],
 "__pycache__/boks.cpython-312.pyc": [
@@ -41,12 +41,12 @@
 43562
 ],
 "__pycache__/info.cpython-312.pyc": [
-"36a71bc5583a1fc4d4ab13ca200c3f8f404706f8087501295fee5fecc9caa0c9",
-6455
+"00982a0b3c2ccfbf0a072fd48092416f9e0702a25f968d985c75d0f8e4ca9dd6",
+6844
 ],
 "__pycache__/inzynier.cpython-312.pyc": [
-"6c6f85f800352e0ccb386d9da030894927c0c4152b4670d28dd81546020b8cf4",
-247309
+"d8bbeed839997c3b4950f809f584d8ee0dc4c775138217344198ba46cbc57a8c",
+248334
 ],
 "__pycache__/jezyk.cpython-312.pyc": [
 "0d0375f26d0698cd8cbc6c315ace28b68d090005bf27266a08d84b4fd55181c4",
@@ -57,8 +57,8 @@
 18932
 ],
 "__pycache__/kontrola.cpython-312.pyc": [
-"9a75388428028425b9ae3e94e58637baaf428518b561a4db46c11dc4a31f0050",
-49130
+"37b4aed42153468cb6cd8781d0acccd59b2a9ea2ea512bd8f81cdfb1156ee95d",
+49268
 ],
 "__pycache__/mapa.cpython-312.pyc": [
 "3487bfe935ccf673841efa4dd3f505abf6248abc3435e31a959cd2334d279344",
@@ -89,8 +89,8 @@
 7995
 ],
 "__pycache__/radar.cpython-312.pyc": [
-"ebd9ee4502048b4932b31b4f3c22f3da3370b34d510ad88cd8f15fc3bb21f171",
-43725
+"df1e8a7a63865c67c0362883da3c715d447eae9f78d7167103485eef3c48e20f",
+45207
 ],
 "__pycache__/silnik.cpython-312.pyc": [
 "f268f578f2afa06924ff5f4113d774d04ef25c77de23112f46dd260c7e2878e4",
@@ -125,7 +125,7 @@
 14690
 ],
 "aktualizacja.py": [
-"223071704d2ef3b3579aaebe5a7eb7d01e78816f8ebb0a79102907bfdee0448d",
+"71978e77100f8045df10ca4420b33b9e889a9cd3f394ecbf5bb620d2753d1447",
 7973
 ],
 "boks.py": [
@@ -149,7 +149,7 @@
 23654
 ],
 "en/__pycache__/aktualizacja.cpython-312.pyc": [
-"81581004ea49c474d0dd829f0a0735fa9b1025c639db6b330e98221c56fa4c29",
+"93c62b932efb71919b8d0916e0533bc988d76e0d8a2725478cc09416909c0175",
 17653
 ],
 "en/__pycache__/boks.cpython-312.pyc": [
@@ -177,12 +177,12 @@
 43370
 ],
 "en/__pycache__/info.cpython-312.pyc": [
-"b99fbbbc17764f7d8c8ef5b3399b7e4f3d25c58f4102a334bc4072a759508c94",
-5982
+"1dc64a2867d60ad434af5b4719f7f86792c52f85f595ed05ef78fe98efcb72bd",
+6361
 ],
 "en/__pycache__/inzynier.cpython-312.pyc": [
-"0064730157ae5ed3ca2d6fb80fc19cde39628b778cfd54aaf7609094b9555dc0",
-244920
+"a52bfef55224db419780676932401b28a2b9625ac81e279e1fdc059019d6cfb6",
+245945
 ],
 "en/__pycache__/jezyk.cpython-312.pyc": [
 "240147da4fb7e4f2dc650036b2b105055bb3e7610469b70f46d245cb7e91b395",
@@ -193,8 +193,8 @@
 21263
 ],
 "en/__pycache__/kontrola.cpython-312.pyc": [
-"ee654edfa0dede2cdc296b9d61d75809339c6af651656f7512b107ebafb4957f",
-49085
+"99a2c2390a9b1613b196f77fb47ff5f52b79a1333b5cefd75945f94782e674e4",
+49223
 ],
 "en/__pycache__/mapa.cpython-312.pyc": [
 "ab9789ff36db2391cbcb722b03e2d03696b7023c18785172046456555b2270d6",
@@ -225,8 +225,8 @@
 7986
 ],
 "en/__pycache__/radar.cpython-312.pyc": [
-"547f111b8948a1db32f5f52251d0a170aae9787081396de5d4487f27670dcbcf",
-43712
+"4cbbb0097baa090dd5d57ae0408b667844cab549634d28292e638277e6ade5d7",
+45194
 ],
 "en/__pycache__/silnik.cpython-312.pyc": [
 "f52925c21a188cb4f21b0cf383bf63cbfa4a12cdff10496f1062c3030b6a2f0c",
@@ -261,7 +261,7 @@
 14601
 ],
 "en/aktualizacja.py": [
-"5a4ee8e44df6bde1c5a5fb6c68e24998feafc1b70d3ab562655b4b8144ff7b3f",
+"333981b9f78227b9ca6a38c90ec43cddf00b9f75b10f8fdc6854900bea15d66a",
 8021
 ],
 "en/boks.py": [
@@ -289,12 +289,12 @@
 24231
 ],
 "en/info.py": [
-"1d14cd7df49b609c0c32f34c8d3bc7053a2a1528b692022a1ac183d4f32a6dcb",
-5567
+"9e0925f0390749232860ae57961a02ea42167361e3e4f5473b869a5d2e937bb3",
+5751
 ],
 "en/inzynier.py": [
-"7ff67db1fbf40bc0996cb7533f59cb692c61dbe75a3ca42e980d71dced455a71",
-129945
+"aed393131564760ca0efc74301fc40772ca3f89496d29929aef75af6cab54f0b",
+130310
 ],
 "en/jezyk.py": [
 "1e5f62170597a77670883f67fad193218e986ad5caf9344314b85241402d540a",
@@ -305,8 +305,8 @@
 17263
 ],
 "en/kontrola.py": [
-"b30f717191d91278e96112ad26045bf4831fac95a6315b023d02ae1b57fcd24f",
-27599
+"cf65c08d44c26da2c0a3959facf0edcd6f378fe81d34e4664092ac0a6bf77c41",
+27734
 ],
 "en/mapa.py": [
 "72d9c1ac18f0d54ffffa38ffaa8e8b7823c46f5a003986d782db79be6bd1a00d",
@@ -337,8 +337,8 @@
 4057
 ],
 "en/radar.py": [
-"c6a6e860445b510867fcac80b1f7d83d88f7272ee215c639b8b1cf4cf8c3b7be",
-23564
+"cc4e2ccde33f58de34f04b1132d2fe414a22bbcece992366c81b554343806842",
+24273
 ],
 "en/silnik.py": [
 "f1c4b003eaa3781ec3d66ce0cbf0959aed9825a7eb8a91ff70a65db868cd719d",
@@ -405,12 +405,12 @@
 5593634
 ],
 "info.py": [
-"fded5dd77f04b5d12910b83f3e4d0b284a907f29aeea6e3b56fa9bc11cd39d2c",
-5843
+"eab140f0d99d47c7aa632029b23dca9bf65d77f93560f8a658ae2660985a98bf",
+6031
 ],
 "inzynier.py": [
-"00dd1e39dec1b41e6c4c1a6245179364ed810ebcb4d53060eb1da95bba5b0003",
-130982
+"b2b613696b26d00dd785756f4869c9a69544fa0ad6a69f79bcee6dd31a09f7fb",
+131347
 ],
 "jezyk.py": [
 "915eb87e764dc6679e8f9b2f16240379e734a641365b6632015be35b70b4f260",
@@ -421,8 +421,8 @@
 15243
 ],
 "kontrola.py": [
-"be8958dc5b91f7d6fe523fd7d8e28a2da7d530e544868bf6a2d84de3b1dd007a",
-27630
+"e09dd52936813448cc5e5041ea92289e5edf0d8223a5b5eaede19d743bc66f5d",
+27765
 ],
 "mapa.py": [
 "b29c6da13f719440ccbcfd0e8aa881de5204973550d819cedc384cbba0bc5cf4",
@@ -457,8 +457,8 @@
 4069
 ],
 "radar.py": [
-"67182ff30479c04da5cd6e7689b982894edf88cf8d63cc0f75c9f7d09c1f278c",
-23570
+"3af3b483ab33fcaf298f1c673d35f2a797e643b0ff36518f747e21d193bb2fdc",
+24279
 ],
 "silnik.py": [
 "918c82e0eec1b44817d92279f44a22a0dc60cb4d01c2f9775e23200b36e06344",

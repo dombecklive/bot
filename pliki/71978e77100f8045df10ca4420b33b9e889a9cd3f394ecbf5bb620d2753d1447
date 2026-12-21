@@ -1,0 +1,210 @@
+"""Aktualizacje: sprawdza w chmurze spis plików nowej wersji, pobiera tylko zmienione i podmienia je na życzenie.
+Każdy plik ma w spisie sumę SHA-256. Przed podmianą powstaje kopia, a nieudana podmiana wraca do starej wersji."""
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+
+import glos
+
+WERSJA = "1.13.0"
+KANAL = "https://raw.githubusercontent.com/dombecklive/bot/main/"
+BAZA = 1  # rośnie, gdy zmienia się coś poza folderem app; wtedy potrzebny jest pełny instalator
+TU = os.path.dirname(os.path.abspath(__file__))
+KAT = os.path.join(glos.DANE, "aktualizacja")
+PROBA = os.path.join(KAT, "proba.json")
+CO_ILE = 6 * 3600
+
+
+def kanal():
+    """Adres w chmurze, z ukośnikiem na końcu. Plik kanal.txt może go zmienić."""
+    try:
+        with open(os.path.join(TU, "kanal.txt"), encoding="utf-8") as f:
+            k = f.read().strip()
+        return k.rstrip("/") + "/" if k.startswith("https://") else ""
+    except OSError:
+        return KANAL
+
+
+def opis(spis):
+    """Lista zmian w języku programu."""
+    return (spis or {}).get("opis") or []
+
+
+def numer(w):
+    return tuple(int(x) for x in str(w).split("."))
+
+
+def suma(p):
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def pobierz(url, najwyzej):
+    r = urllib.request.Request(url, headers={"User-Agent": "iRacing-Inzynier/" + WERSJA, "Cache-Control": "no-cache"})
+    with urllib.request.urlopen(r, timeout=20) as o:
+        b = o.read(najwyzej + 1)
+    if len(b) > najwyzej:
+        raise ValueError("plik większy niż w spisie")
+    return b
+
+
+def dobra(n):
+    """Ścieżka ze spisu ma zostać w folderze app."""
+    return bool(n) and not os.path.isabs(n) and ":" not in n and "\\" not in n and ".." not in n.split("/") and n != "kanal.txt"
+
+
+def wroc():
+    """Przywraca pliki sprzed aktualizacji."""
+    with open(PROBA, encoding="utf-8") as f:
+        d = json.load(f)
+    for x in d["pliki"]:
+        n, byl = (x, None) if isinstance(x, str) else x  # starszy zapis nie mówi, czy plik był wcześniej
+        k, c = os.path.join(KAT, "kopia", *n.split("/")), os.path.join(TU, *n.split("/"))
+        if os.path.exists(k):
+            shutil.copyfile(k, c)
+        elif byl is False and os.path.exists(c):  # nowy plik z tej aktualizacji; nietknięte stare pliki zostają
+            os.remove(c)
+        if os.path.exists(c + ".nowy"):
+            os.remove(c + ".nowy")
+    os.remove(PROBA)
+
+
+def na_starcie():
+    """Nowa wersja, która dwa razy nie wstała, wraca do poprzedniej. True: trzeba uruchomić program od nowa."""
+    try:
+        with open(PROBA, encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return False
+    if d.get("proby", 0) >= 2:
+        print("aktualizacja: nowa wersja nie wstała, wracam do poprzedniej", flush=True)
+        wroc()
+        return True
+    d["proby"] = d.get("proby", 0) + 1
+    with open(PROBA, "w", encoding="utf-8") as f:
+        json.dump(d, f)
+    return False
+
+
+def dziala():
+    """Wołane, gdy program po aktualizacji działa już od chwili."""
+    if os.path.exists(PROBA):
+        os.remove(PROBA)
+        print("aktualizacja: działa", WERSJA, flush=True)
+
+
+def uruchom_ponownie():
+    exe = os.path.join(os.path.dirname(TU), "Inzynier.exe")
+    if sys.platform == "win32" and os.path.exists(exe):
+        subprocess.Popen([exe], env={**os.environ, "INZYNIER_PONOWNIE": "1"}, close_fds=True, cwd=os.path.dirname(exe))
+
+
+class Aktualizacja:
+    def __init__(self, na_zmiane, wolno=lambda: True):
+        # stan: "", "szuka", "jest", "pobiera", "gotowa", "blad", "brak", "instalator"
+        self.na_zmiane, self.wolno, self.stan, self.spis, self.postep, self.ost, self.blok = na_zmiane, wolno, "", None, 0.0, -1e9, threading.Lock()
+
+    def zmien(self, stan):
+        self.stan = stan
+        self.na_zmiane()
+
+    def pilnuj(self):
+        """Co kilka godzin i nigdy w trakcie jazdy."""
+        if kanal() and time.monotonic() - self.ost > CO_ILE and self.stan not in ("pobiera", "gotowa") and self.wolno():
+            self.sprawdz()
+
+    def sprawdz(self):
+        self.ost = time.monotonic()
+        threading.Thread(target=self._sprawdz, daemon=True).start()
+
+    def _sprawdz(self):
+        if not kanal() or not self.blok.acquire(blocking=False):
+            return
+        try:
+            self.zmien("szuka")
+            s = json.loads(pobierz(kanal() + "wersja.json", 400000))
+            if numer(s["wersja"]) <= numer(WERSJA):
+                self.zmien("brak")
+                return
+            if not all(dobra(n) and len(x[0]) == 64 and int(x[1]) >= 0 for n, x in s["pliki"].items()):
+                raise ValueError("zły spis plików")
+            self.spis = s
+            self.zmien("instalator" if s.get("baza", 1) > BAZA else "jest")
+        except Exception as e:
+            print("aktualizacja:", repr(e)[:300], flush=True)
+            self.zmien("blad")
+        finally:
+            self.blok.release()
+
+    def zmienione(self):
+        w = []
+        for n, (h, r) in self.spis["pliki"].items():
+            c = os.path.join(TU, *n.split("/"))
+            if not os.path.exists(c) or os.path.getsize(c) != r or suma(c) != h:
+                w.append((n, h, r))
+        return w
+
+    def zainstaluj(self, potem):
+        """Pobiera i podmienia. potem() jest wołane z wątku, gdy można uruchomić program od nowa."""
+        if self.spis and self.stan == "jest" or self.stan == "blad" and self.spis:
+            threading.Thread(target=self._zainstaluj, args=(potem,), daemon=True).start()
+
+    def _zainstaluj(self, potem):
+        if not self.blok.acquire(blocking=False):
+            return
+        podm = []
+        try:
+            self.postep = 0.0
+            self.zmien("pobiera")
+            l, nowe = self.zmienione(), os.path.join(KAT, "nowe")
+            razem, jest = sum(x[2] for x in l) or 1, 0
+            os.makedirs(nowe, exist_ok=True)
+            for n, h, r in l:
+                c = os.path.join(nowe, h)
+                if not (os.path.exists(c) and suma(c) == h):
+                    b = pobierz(f"{kanal()}pliki/{h}", r)
+                    if hashlib.sha256(b).hexdigest() != h:
+                        raise ValueError(f"uszkodzony plik {n}")
+                    with open(c, "wb") as f:
+                        f.write(b)
+                jest += r
+                self.postep = jest / razem
+                self.na_zmiane()
+            # Wszystko jest na dysku i sprawdzone, dopiero teraz ruszamy program
+            kopia = os.path.join(KAT, "kopia")
+            shutil.rmtree(kopia, ignore_errors=True)
+            os.makedirs(kopia)
+            with open(PROBA, "w", encoding="utf-8") as f:
+                json.dump({"z": WERSJA, "na": self.spis["wersja"], "proby": 0,
+                           "pliki": [[x[0], os.path.exists(os.path.join(TU, *x[0].split("/")))] for x in l]}, f)
+            for n, h, r in l:
+                c, k = os.path.join(TU, *n.split("/")), os.path.join(kopia, *n.split("/"))
+                os.makedirs(os.path.dirname(k), exist_ok=True)
+                os.makedirs(os.path.dirname(c), exist_ok=True)
+                if os.path.exists(c):
+                    shutil.copyfile(c, k)
+                podm.append(n)
+                shutil.copyfile(os.path.join(nowe, h), c + ".nowy")
+                os.replace(c + ".nowy", c)
+            shutil.rmtree(nowe, ignore_errors=True)
+            self.zmien("gotowa")
+            potem()
+        except Exception as e:
+            print("aktualizacja:", repr(e)[:300], flush=True)
+            if os.path.exists(PROBA):
+                try:
+                    wroc()
+                except Exception as e2:
+                    print("aktualizacja, powrót:", repr(e2)[:300], flush=True)
+            self.zmien("blad")
+        finally:
+            self.blok.release()
