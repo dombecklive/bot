@@ -1,11 +1,11 @@
 {
-"wersja": "1.13.0",
+"wersja": "1.13.1",
 "baza": 1,
 "opis": [
-"Tracker incydentów nad spotterem: gdy przed tobą stoi albo wlecze się auto, czerwone paski schodzą się do środka, a pośrodku widać, za ile metrów jest wypadek (Ustawienia → Spotter)"
+"Tracker incydentów pojawia się 100 m przed wypadkiem (do ustawienia od 50 do 300 m)"
 ],
 "opis_en": [
-"Incident tracker above the spotter: when a car is stopped or crawling ahead, red bars close in toward the middle, which shows how many meters away it is (Settings → Spotter)"
+"The incident tracker appears 100 m before the incident (adjustable from 50 to 300 m)"
 ],
 "pliki": {
 "__pycache__/ai.cpython-312.pyc": [
@@ -13,7 +13,7 @@
 23872
 ],
 "__pycache__/aktualizacja.cpython-312.pyc": [
-"3e3a5824f839e9f11e3d2074755beb78b25c7dc318ace06d6dda2658fb7d5e9f",
+"531b46453c59a85d4607c2e7bdb8fa115acd9441208521b3a96a7aa52d89abbf",
 17511
 ],
 "__pycache__/boks.cpython-312.pyc": [
@@ -41,12 +41,12 @@
 43562
 ],
 "__pycache__/info.cpython-312.pyc": [
-"00982a0b3c2ccfbf0a072fd48092416f9e0702a25f968d985c75d0f8e4ca9dd6",
-6844
+"7afd59931e5c44ed3405c5664dd536ac5c693f629513f72f61b471586da700b8",
+6839
 ],
 "__pycache__/inzynier.cpython-312.pyc": [
-"d8bbeed839997c3b4950f809f584d8ee0dc4c775138217344198ba46cbc57a8c",
-248334
+"d0800df3b8cf8aa68b4109892fce3950c121bbc2ee7fbdd7bd8ac7c839c4ee7e",
+248501
 ],
 "__pycache__/jezyk.cpython-312.pyc": [
 "0d0375f26d0698cd8cbc6c315ace28b68d090005bf27266a08d84b4fd55181c4",
@@ -89,8 +89,8 @@
 7995
 ],
 "__pycache__/radar.cpython-312.pyc": [
-"df1e8a7a63865c67c0362883da3c715d447eae9f78d7167103485eef3c48e20f",
-45207
+"fd0e0dbfb7f1f50354597d110a806ffb87b481aed56ab4c1701e4a2517c8c564",
+45202
 ],
 "__pycache__/silnik.cpython-312.pyc": [
 "f268f578f2afa06924ff5f4113d774d04ef25c77de23112f46dd260c7e2878e4",
@@ -125,7 +125,7 @@
 14690
 ],
 "aktualizacja.py": [
-"71978e77100f8045df10ca4420b33b9e889a9cd3f394ecbf5bb620d2753d1447",
+"7561915cfefaa11d3a68e32342d83e1240dca2d8a859c023794cd5830d181d9b",
 7973
 ],
 "boks.py": [
@@ -149,7 +149,7 @@
 23654
 ],
 "en/__pycache__/aktualizacja.cpython-312.pyc": [
-"93c62b932efb71919b8d0916e0533bc988d76e0d8a2725478cc09416909c0175",
+"e9a30627c57587d016ccc97106542a3e8be41032e537a1a911e7329d0bf1d63b",
 17653
 ],
 "en/__pycache__/boks.cpython-312.pyc": [
@@ -177,12 +177,12 @@
 43370
 ],
 "en/__pycache__/info.cpython-312.pyc": [
-"1dc64a2867d60ad434af5b4719f7f86792c52f85f595ed05ef78fe98efcb72bd",
-6361
+"2ad7f8ea67931f806e0cf5716c08e1e38238224546d1d82d53f93c51880b4aae",
+6356
 ],
 "en/__pycache__/inzynier.cpython-312.pyc": [
-"a52bfef55224db419780676932401b28a2b9625ac81e279e1fdc059019d6cfb6",
-245945
+"b78947e842b3213489f276dd16f87314d4d35201293e75cfe58674f8e730d517",
+246112
 ],
 "en/__pycache__/jezyk.cpython-312.pyc": [
 "240147da4fb7e4f2dc650036b2b105055bb3e7610469b70f46d245cb7e91b395",
@@ -225,8 +225,8 @@
 7986
 ],
 "en/__pycache__/radar.cpython-312.pyc": [
-"4cbbb0097baa090dd5d57ae0408b667844cab549634d28292e638277e6ade5d7",
-45194
+"1f96954036e21a77e940e1d6f296944cc6d449dd961b017ac5884e21c2d0cab4",
+45189
 ],
 "en/__pycache__/silnik.cpython-312.pyc": [
 "f52925c21a188cb4f21b0cf383bf63cbfa4a12cdff10496f1062c3030b6a2f0c",
@@ -261,7 +261,7 @@
 14601
 ],
 "en/aktualizacja.py": [
-"333981b9f78227b9ca6a38c90ec43cddf00b9f75b10f8fdc6854900bea15d66a",
+"f8a3fb041983b503391663655cfdcfce69532615837d7c6df4c54c22d941ffee",
 8021
 ],
 "en/boks.py": [
@@ -289,12 +289,12 @@
 24231
 ],
 "en/info.py": [
-"9e0925f0390749232860ae57961a02ea42167361e3e4f5473b869a5d2e937bb3",
+"5a435f3928078094267f2b7d7e7549a1e314adb5819f287e85be4969f05191ee",
 5751
 ],
 "en/inzynier.py": [
-"aed393131564760ca0efc74301fc40772ca3f89496d29929aef75af6cab54f0b",
-130310
+"d1e235991e9e78b4ea3d8725eb729eaf9a6643755575c7bc8a5a7676b7988117",
+130484
 ],
 "en/jezyk.py": [
 "1e5f62170597a77670883f67fad193218e986ad5caf9344314b85241402d540a",
@@ -337,7 +337,7 @@
 4057
 ],
 "en/radar.py": [
-"cc4e2ccde33f58de34f04b1132d2fe414a22bbcece992366c81b554343806842",
+"7a907180b5df07533946c60738230b7d7f4c11111ac9e7c5364129c4ff0c81b8",
 24273
 ],
 "en/silnik.py": [
@@ -405,12 +405,12 @@
 5593634
 ],
 "info.py": [
-"eab140f0d99d47c7aa632029b23dca9bf65d77f93560f8a658ae2660985a98bf",
+"dc9f06b024beb672ab0c32a90713bc1ba6bb5b079ab2656fa8f36860b681d54e",
 6031
 ],
 "inzynier.py": [
-"b2b613696b26d00dd785756f4869c9a69544fa0ad6a69f79bcee6dd31a09f7fb",
-131347
+"700a3fc2b1ef8c1393352cb0b7f5bcbab800090b4b2b8f22b81e7a5fa691d1a0",
+131521
 ],
 "jezyk.py": [
 "915eb87e764dc6679e8f9b2f16240379e734a641365b6632015be35b70b4f260",
@@ -457,7 +457,7 @@
 4069
 ],
 "radar.py": [
-"3af3b483ab33fcaf298f1c673d35f2a797e643b0ff36518f747e21d193bb2fdc",
+"015b89d29b9ea6debe2f051e9616fdfcad569f6fdc3203db85de9cd6259f4ccb",
 24279
 ],
 "silnik.py": [
