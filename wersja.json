@@ -1,11 +1,11 @@
 {
-"wersja": "1.13.2",
+"wersja": "1.13.3",
 "baza": 1,
 "opis": [
-"Kompakt: kolory licencji jak w wyglądzie Flat; nazwisko na czerwono, gdy auto jest okrążenie przed tobą, na niebiesko, gdy okrążenie za tobą, przygaszone w alei"
+"Kompakt: suwak „Tło okienka” działa jak w klasycznym wyglądzie (przezroczystość tła, napisy zostają pełne)"
 ],
 "opis_en": [
-"Compact: Flat-style license colors; name in red when the car is a lap ahead, blue when a lap behind, dimmed in the pit lane"
+"Compact: the window background slider works like in the classic look (background transparency, text stays solid)"
 ],
 "pliki": {
 "__pycache__/ai.cpython-312.pyc": [
@@ -13,7 +13,7 @@
 23872
 ],
 "__pycache__/aktualizacja.cpython-312.pyc": [
-"ae8840520d1f4ca24fcd985155190843b2438725730045d650459fe6510fca50",
+"4738dfc2945ccd5a9d5edbdbe7994d64133389dec3624d2e7b20cc2d093b496f",
 17511
 ],
 "__pycache__/boks.cpython-312.pyc": [
@@ -65,8 +65,8 @@
 10551
 ],
 "__pycache__/motyw.cpython-312.pyc": [
-"63279de22f809cab9c971621aca3bed783a8fac6bc3eff57abf8498e6ef32814",
-55602
+"e5940e44bbaea49290686d1c2ec10db6853df2e72e5bedfe0b011a5cccec6785",
+56219
 ],
 "__pycache__/nadwozia.cpython-312.pyc": [
 "e49c498a2017491a3113a705b02a8dab71f12c2f3ad9f98c7d379f52aee88b32",
@@ -93,8 +93,8 @@
 45202
 ],
 "__pycache__/silnik.cpython-312.pyc": [
-"f268f578f2afa06924ff5f4113d774d04ef25c77de23112f46dd260c7e2878e4",
-239193
+"fd190c5c63bdce4b007be17ccab23688c579e92d47d9c8284292f61ce0ec3df9",
+239952
 ],
 "__pycache__/spotter.cpython-312.pyc": [
 "5fe5aef0b8b449dfc3a1d92b0fb982469bb87b124e8b9251a3971d14696537c4",
@@ -125,7 +125,7 @@
 14690
 ],
 "aktualizacja.py": [
-"8c85e1424050ad154f136318dd1d906ee9fc44a2492dd1aaebd12147a7d534d8",
+"b11969320244c5a08c38a45d8a4333a6027fb8f7eca50db7c5a9f10ccd421cd8",
 7973
 ],
 "boks.py": [
@@ -149,7 +149,7 @@
 23654
 ],
 "en/__pycache__/aktualizacja.cpython-312.pyc": [
-"61a618109f3f0ddc7cb3f2c4853bc6ba4a1750f26890a90c593e74edc444dd9c",
+"b8f95ee2c54b006520e67fd1ed6d1c0694c36643a9825e62b06602fa2d15bf65",
 17653
 ],
 "en/__pycache__/boks.cpython-312.pyc": [
@@ -201,8 +201,8 @@
 10618
 ],
 "en/__pycache__/motyw.cpython-312.pyc": [
-"32da5f4c4d089094665a7b730c26971a44d0cf4aef60f1a391461e9a7fd21b11",
-55569
+"38a9b1a90d74ec8ca5a407dd9e3b0cf3713b041973e0b6613a8fcdb327aef32f",
+56186
 ],
 "en/__pycache__/nadwozia.cpython-312.pyc": [
 "1df802728a0cdb183cc13c6e0020401b233e6c2cf44108f29fd699cd848cf6f1",
@@ -229,8 +229,8 @@
 45189
 ],
 "en/__pycache__/silnik.cpython-312.pyc": [
-"f52925c21a188cb4f21b0cf383bf63cbfa4a12cdff10496f1062c3030b6a2f0c",
-238052
+"6b91b5cb2ef82db55a23f4d6ad3f7d1974929093b46f8615cbc87dc90b4dcebf",
+238811
 ],
 "en/__pycache__/spotter.cpython-312.pyc": [
 "f73b9a828a3f75ab08a3f378139b635cb1ff98309e46aabfc3dbbb740c232935",
@@ -261,7 +261,7 @@
 14601
 ],
 "en/aktualizacja.py": [
-"5183595e595366000da85bb9cb0e596dea6b18bb905e12ca38b5bbb91af4ccf1",
+"e9323664d44b9e89c335e4865998287e916510037a18af517aa81d82daa7cb50",
 8021
 ],
 "en/boks.py": [
@@ -313,8 +313,8 @@
 5338
 ],
 "en/motyw.py": [
-"901920f715ef52d4fbf06460c7b5830d1feeb00d904ce26c7b84c2a378e00f47",
-28439
+"85716aa4b0a2b6c82bb57304fded244dc274df8bf9708d0fb6b307d1809eeac4",
+28947
 ],
 "en/nadwozia.py": [
 "76d94be919a94d71549ba21c112720b44dd263ebf798f5785abd9d02c8780e49",
@@ -341,8 +341,8 @@
 24273
 ],
 "en/silnik.py": [
-"f1c4b003eaa3781ec3d66ce0cbf0959aed9825a7eb8a91ff70a65db868cd719d",
-126820
+"64b70c55ce56766ae0035d8fff7b4c033e5f853b27655856402a185b7240bc43",
+127661
 ],
 "en/spotter.py": [
 "54bd56aa34360b9a57a63eaee89906116cafddd5d1cd49889de74a4f42243562",
@@ -433,8 +433,8 @@
 1313590
 ],
 "motyw.py": [
-"ad55e183c48b041f2840897cc0258e2ff95af71c239dc16848877417093b3db8",
-28455
+"bc68f84a14e5b0b173d39093de528f1e1ba3e670627fed3881562a6680bb195a",
+28963
 ],
 "nadwozia.py": [
 "76d94be919a94d71549ba21c112720b44dd263ebf798f5785abd9d02c8780e49",
@@ -461,8 +461,8 @@
 24279
 ],
 "silnik.py": [
-"918c82e0eec1b44817d92279f44a22a0dc60cb4d01c2f9775e23200b36e06344",
-127367
+"a32f95e38f451557f2f7c281c81fc8955638567772918d69dca8cf7aae4785a0",
+128208
 ],
 "spotter.py": [
 "7f8a9991e794b47e004abc165909a5ffa107dc3beaefb4f6788853c3468ca6ff",
