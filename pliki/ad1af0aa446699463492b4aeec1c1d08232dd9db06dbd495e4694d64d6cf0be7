@@ -1,0 +1,325 @@
+"""Cztery okienka w wyglądzie Kompakt, wymyślone na wzór okienek iOverlay i narysowane od zera:
+Walka o pozycję, Delta, Ruch na torze i Pedały. Kod i grafiki są nasze; z iOverlay wzięte są tylko pomysły i kolory.
+
+Delta i Pedały odświeżają się z każdą klatką gry (dane z wątku Kody w silniku), reszta razem z innymi okienkami."""
+import math
+import time
+
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QPainterPath, QPen
+
+import motyw as M
+import panele as P
+
+NAZWY = ("walka", "delta", "ruch", "pedaly")
+ZYWE = ("delta", "pedaly")  # rysowane z każdą klatką gry
+GAZ, HAMULEC, SPRZEGLO, ABS = "#2fd36b", "#ff4d4f", "#5B9BFF", "#ffd600"
+DOBRZE, ZLE = "#74E6B4", "#FF6B6B"  # zielony i czerwony z wyglądu Flat
+OKNO_SLADU = 6.0  # tyle sekund pokazuje wykres pedałów
+DELTA_SKALA = 2.0  # pełny pasek delty = 2 sekundy
+
+
+def rozmiar(panel):
+    n, s = panel.nazwa, panel.stan or {}
+    if n == "walka":
+        return 380, 136
+    if n == "delta":
+        return 380, 80
+    if n == "ruch":
+        return 340, 24 + max(1, len(lista_ruchu(panel))) * 34
+    return 8 + (230 if panel.u.get("slad", True) else 0) + 132 + (76 if panel.u.get("kier", True) else 0) + 4, 112
+
+
+def maluj(panel, p):
+    {"walka": maluj_walke, "delta": maluj_delte, "ruch": maluj_ruch, "pedaly": maluj_pedaly}[panel.nazwa](panel, p)
+
+
+# --- drobne -----------------------------------------------------------------------------
+def naglowek(p, W, t, prawy=""):
+    M.prost(p, QRectF(0, 0, W, 22), M.GLOWA)
+    M.txt(p, QRectF(8, 0, W - 16, 22), t, M.BIALY, 0, 11.5)
+    if prawy:
+        M.txt(p, QRectF(8, 0, W - 16, 22), prawy, M.SZARY, 1, 11.5, False)
+
+
+def czas(t, plus=False):
+    if t is None:
+        return "–"
+    if plus:
+        return ("−" if t < 0 else "+") + f"{abs(t):.3f}"
+    return f"{int(t // 60)}:{t % 60:06.3f}"
+
+
+def czeka(p, W, H, t):
+    M.txt(p, QRectF(0, 22, W, H - 22), t, M.SZARY, 2, 13, False)
+
+
+def kolor_a(k, a):
+    c = QColor(k)
+    c.setAlphaF(a)
+    return c
+
+
+# --- Walka o pozycję -------------------------------------------------------------------
+def maluj_walke(panel, p):
+    W, H = rozmiar(panel)
+    M.tlo(p, W, H)
+    d = (panel.stan or {}).get("walka") or {}
+    ja = d.get("ja") or {}
+    naglowek(p, W, f"WALKA O POZYCJĘ{' · P' + ja['poz'] if ja.get('poz') else ''}",
+             f"twoje tempo {czas(ja['tempo'])}" if ja.get("tempo") else "")
+    if not d:
+        czeka(p, W, H, "Tylko w wyścigu")
+        return
+    karta_rywala(p, 24, W, d.get("przod"), True)
+    M.prost(p, QRectF(8, 80, W - 16, 1), M.LINIA)
+    karta_rywala(p, 82, W, d.get("tyl"), False)
+
+
+def karta_rywala(p, y, W, r, przod):
+    if not r:
+        M.txt(p, QRectF(10, y, W - 20, 54), "Nikogo przed tobą" if przod else "Nikogo za tobą", M.SZARY, 0, 12.5, False)
+        return
+    M.prost(p, QRectF(0, y + 3, 4, 48), r.get("klasa_kolor") or M.TURKUS)
+    M.txt(p, QRectF(10, y + 2, 30, 24), f"P{r.get('poz')}", M.BIALY, 0, 13)
+    M.rysuj_flage(p, 42, y + 8, r.get("kraj"))
+    kol = M.BIALY if not r.get("boks") else M.SZARY
+    M.txt(p, QRectF(68, y + 2, 190, 24), f"#{r.get('nr')}  {r.get('kier') or ''}" + ("  (aleja)" if r.get("boks") else ""), kol, 0, 13)
+    # Luka: duża liczba po prawej
+    if r.get("okr"):
+        luka = f"{'+' if przod else '−'}{r['okr']} okr."
+    else:
+        luka = f"{r['luka']:.3f} s" if r.get("luka") is not None else "–"
+    M.txt(p, QRectF(W - 120, y + 1, 110, 26), luka, M.BIALY, 1, 17)
+    # Tempo z 3 okrążeń i zmiana luki na okrążenie: zielone, gdy działa na moją korzyść
+    x = 10
+    rz = r.get("roznica")
+    if r.get("tempo"):
+        t = f"tempo {czas(r['tempo'])}"
+        M.txt(p, QRectF(x, y + 28, 160, 20), t, M.SZARY, 0, 11.5, False)
+        x += M.szer(t, 11.5, False) + 6
+        if rz is not None:
+            dobre = rz > 0  # rywal wolniejszy ode mnie
+            M.txt(p, QRectF(x, y + 28, 70, 20), f"({'+' if rz >= 0 else '−'}{abs(rz):.2f})", DOBRZE if dobre else ZLE, 0, 11.5)
+            x += 62
+    tr = r.get("trend")
+    if tr is not None and abs(tr) >= .02:
+        dobre = (tr < 0) == przod
+        M.txt(p, QRectF(x + 4, y + 28, 120, 20), f"{'▼' if tr < 0 else '▲'} {abs(tr):.2f} s/okr.", DOBRZE if dobre else ZLE, 0, 11.5)
+    dog, zd = r.get("dogoni"), r.get("zdazy")
+    if dog is not None:
+        if przod:
+            t, k = ("dogonisz za " + f"{max(1, round(dog))} okr.", DOBRZE) if zd is not False else ("nie zdążysz do mety", M.SZARY)
+        else:
+            t, k = ("dogoni cię za " + f"{max(1, round(dog))} okr.", ZLE) if zd is not False else ("nie zdąży do mety", DOBRZE)
+        M.txt(p, QRectF(W - 170, y + 28, 160, 20), t, k, 1, 11.5)
+
+
+# --- Ruch na torze ---------------------------------------------------------------------
+def lista_ruchu(panel):
+    z = panel.u.get("zasieg", 10)
+    return [x for x in (panel.stan or {}).get("ruch") or [] if x["za"] <= z]
+
+
+def jest_ruch(stan, u):
+    z = u.get("zasieg", 10)
+    return any(x["za"] <= z for x in (stan or {}).get("ruch") or [])
+
+
+def strzalka(p, x, y, w_gore, kolor):
+    """Dwa daszki, jeden nad drugim: w górę, gdy ktoś nadjeżdża z tyłu, w dół, gdy ktoś czeka z przodu."""
+    p.setPen(QPen(QColor(kolor), 2.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    p.setBrush(Qt.NoBrush)
+    d = -4 if w_gore else 4
+    for yy in (y + 6, y + 14):
+        p.drawPolyline([QPointF(x, yy - d / 2), QPointF(x + 6, yy + d / 2), QPointF(x + 12, yy - d / 2)])
+
+
+def maluj_ruch(panel, p):
+    W, H = rozmiar(panel)
+    M.tlo(p, W, H)
+    naglowek(p, W, "RUCH NA TORZE", f"do {panel.u.get('zasieg', 10)} s")
+    lista = lista_ruchu(panel)
+    if not lista:
+        M.txt(p, QRectF(12, 24, W - 24, 34), "Czysto", M.SZARY, 0, 13, False)
+        return
+    z = panel.u.get("zasieg", 10)
+    for n, r in enumerate(lista):
+        y = 24 + n * 34
+        M.prost(p, QRectF(0, y, W, 33), M.WIERSZ2 if n % 2 else M.CZARNE)
+        kol = r.get("klasa_kolor") or M.TURKUS
+        M.prost(p, QRectF(0, y + 2, 4, 29), kol)
+        szybsza = r["rodz"] == "szybsza"
+        # Szybsza klasa nadjeżdża z tyłu (strzałki w górę, pomarańczowe), wolniejsza czeka z przodu (w dół, szare)
+        strzalka(p, 12, y + 5, szybsza, M.POMAR if szybsza else M.SZARY)
+        M.txt(p, QRectF(32, y + 1, 220, 15), "SZYBSZA KLASA ZA TOBĄ" if szybsza else "DOGANIASZ WOLNIEJSZĄ", M.POMAR if szybsza else M.SZARY, 0, 10)
+        M.rysuj_flage(p, 32, y + 17, r.get("kraj"))
+        M.txt(p, QRectF(56, y + 14, 200, 18), f"#{r['nr']} {r.get('kier') or ''} · {r.get('klasa') or ''} P{r.get('poz')}", M.BIALY, 0, 12)
+        M.txt(p, QRectF(W - 80, y, 72, 33), f"{r['za']:.1f} s", M.POMAR if szybsza and r["za"] < 3 else M.BIALY, 1, 17)
+        u = max(0.0, min(1.0, 1 - r["za"] / z))
+        M.prost(p, QRectF(4, y + 31, (W - 4) * u, 2), kol)
+
+
+# --- dane z każdej klatki (Delta i Pedały) --------------------------------------------
+def demo():
+    """Udawane dane do podglądu w ustawieniach: jedno „okrążenie” trwa 6 sekund."""
+    t = time.monotonic()
+
+    def chwila(t):
+        f = t % 6 / 6
+        gaz = 1.0 if f < .35 else max(0.0, (f - .55) / .15) if f < .7 else 1.0 if f < .82 else .45
+        ham = max(0.0, 1 - abs(f - .42) / .09) if .33 < f < .51 else 0.0
+        spr = 1.0 if .80 < f < .815 else 0.0
+        return gaz if ham == 0 else 0.0, ham, spr, .40 < f < .45
+    gaz, ham, spr, abs_ = chwila(t)
+    f = t % 6 / 6
+    z = {"Throttle": gaz, "Brake": ham, "Clutch": 1 - spr, "Gear": 3 + (f > .7) - (f > .38 and f < .7), "Speed": 30 + 40 * gaz + 10 * math.sin(t),
+         "RPM": 5200 + 2400 * (t % 1.5) / 1.5, "PlayerCarSLShiftRPM": 7300, "SteeringWheelAngle": .9 * math.sin(t * 1.3), "SteeringWheelAngleMax": 7.85,
+         "BrakeABSactive": abs_, "LapDeltaToBestLap": .35 * math.sin(t / 3), "LapDeltaToBestLap_OK": True, "LapDeltaToBestLap_DD": .1 * math.cos(t / 3),
+         "LapDeltaToOptimalLap": .5 + .35 * math.sin(t / 3), "LapDeltaToOptimalLap_OK": True, "LapDeltaToSessionBestLap": .8 + .35 * math.sin(t / 3),
+         "LapDeltaToSessionBestLap_OK": True, "LapCurrentLapTime": 50 + t % 40, "LapBestLapTime": 92.481}
+    slad = [(s, *chwila(s)) for s in (t - OKNO_SLADU + k / 30 for k in range(int(OKNO_SLADU * 30) + 1))]
+    return z, slad
+
+
+def zywe(panel):
+    """(wartości, ślad pedałów) albo (None, None), gdy nie jedziesz."""
+    if (panel.stan or {}).get("zywo_demo"):
+        return demo()
+    k = P.Panel.ZYWO
+    if not k or not k.zywo or time.monotonic() - k.t_zywo > 1:
+        return None, None
+    return k.zywo, list(k.slad)
+
+
+# --- Delta -----------------------------------------------------------------------------
+WZORY = {"best": ("LapDeltaToBestLap", "do twojego najlepszego"), "optimal": ("LapDeltaToOptimalLap", "do optymalnego"),
+         "sesja": ("LapDeltaToSessionBestLap", "do najlepszego w sesji")}
+
+
+def maluj_delte(panel, p):
+    W, H = rozmiar(panel)
+    M.tlo(p, W, H)
+    z, _ = zywe(panel)
+    kl, opis = WZORY.get(panel.u.get("wzor", "best"), WZORY["best"])
+    naglowek(p, W, "DELTA", opis)
+    if not z or not z.get(kl + "_OK"):
+        czeka(p, W, H, "Czekam na pomiar okrążenia")
+        return
+    d = z.get(kl) or 0.0
+    kol = DOBRZE if d < 0 else ZLE if d > 0 else M.BIALY
+    # Pasek od środka: zielony w prawo, gdy jedziesz szybciej, czerwony w lewo, gdy wolniej
+    y, h, sr = 30, 10, W / 2
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor("#141418"))
+    p.drawRoundedRect(QRectF(10, y, W - 20, h), 4, 4)
+    u = min(1.0, math.sqrt(abs(d) / DELTA_SKALA))
+    dl = (sr - 10) * u
+    p.setBrush(QColor(kol))
+    p.drawRoundedRect(QRectF(sr, y, dl, h) if d < 0 else QRectF(sr - dl, y, dl, h), 3, 3)
+    M.prost(p, QRectF(sr - 1, y - 3, 2, h + 6), M.BIALY)
+    M.txt(p, QRectF(0, 44, W, 32), czas(d, True), kol, 2, 24)
+    dd = z.get("LapDeltaToBestLap_DD") if kl == "LapDeltaToBestLap" else None
+    if dd is not None and abs(dd) > .01:
+        M.txt(p, QRectF(sr + M.szer(czas(d, True), 24) / 2 + 6, 44, 20, 32), "▼" if dd < 0 else "▲", DOBRZE if dd < 0 else ZLE, 0, 13)
+    if kl == "LapDeltaToBestLap" and (z.get("LapBestLapTime") or 0) > 0:
+        M.txt(p, QRectF(10, 44, 120, 32), czas(z["LapBestLapTime"] + d), M.BIALY, 0, 13)
+        M.txt(p, QRectF(10, 62, 120, 16), "przewidywany", M.SZARY, 0, 10, False)
+        M.txt(p, QRectF(W - 130, 44, 120, 32), czas(z["LapBestLapTime"]), M.SZARY, 1, 13)
+        M.txt(p, QRectF(W - 130, 62, 120, 16), "najlepszy", M.SZARY, 1, 10, False)
+
+
+# --- Pedały ----------------------------------------------------------------------------
+def maluj_pedaly(panel, p):
+    W, H = rozmiar(panel)
+    M.tlo(p, W, H)
+    z, slad = zywe(panel)
+    naglowek(p, W, "PEDAŁY")
+    if not z:
+        czeka(p, W, H, "Czekam na jazdę")
+        return
+    x = 8
+    if panel.u.get("slad", True):
+        wykres(p, QRectF(x, 28, 220, 78), slad)
+        x += 230
+    gaz, ham = z.get("Throttle") or 0, z.get("Brake") or 0
+    spr = 1 - (z["Clutch"] if z.get("Clutch") is not None else 1)
+    for n, (v, k, lit) in enumerate(((spr, SPRZEGLO, "S"), (ham, ABS if z.get("BrakeABSactive") else HAMULEC, "H"), (gaz, GAZ, "G"))):
+        slupek(p, QRectF(x + n * 20, 28, 14, 78), v, k, lit)
+    x += 66
+    bieg(p, QRectF(x, 26, 66, 82), z)
+    if panel.u.get("kier", True):
+        kierownica(p, QPointF(x + 66 + 34, 66), z.get("SteeringWheelAngle") or 0)
+
+
+def wykres(p, r, slad):
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor("#141418"))
+    p.drawRoundedRect(r, 4, 4)
+    p.setPen(QPen(QColor(M.LINIA), 1, Qt.DotLine))
+    for u in (.25, .5, .75):
+        p.drawLine(QPointF(r.left() + 2, r.bottom() - r.height() * u), QPointF(r.right() - 2, r.bottom() - r.height() * u))
+    if not slad:
+        return
+    koniec = slad[-1][0]
+    krok = max(1, len(slad) // 240)  # najwyżej 240 punktów na linię
+    pkt = [s for s in slad[::krok] if koniec - s[0] <= OKNO_SLADU] + [slad[-1]]
+
+    def xy(s, v):
+        return QPointF(r.left() + 2 + (r.width() - 4) * (1 - (koniec - s[0]) / OKNO_SLADU), r.bottom() - 3 - (r.height() - 6) * max(0.0, min(1.0, v)))
+    for idx, kol in ((3, SPRZEGLO), (1, GAZ), (2, HAMULEC)):
+        sc = QPainterPath(xy(pkt[0], pkt[0][idx]))
+        for s in pkt[1:]:
+            sc.lineTo(xy(s, s[idx]))
+        p.setPen(QPen(QColor(kol), 2 if idx != 3 else 1.4))
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(sc)
+    # ABS: żółte kawałki linii hamulca
+    p.setPen(QPen(QColor(ABS), 2.4))
+    for a, b in zip(pkt, pkt[1:]):
+        if a[4] and b[4]:
+            p.drawLine(xy(a, a[2]), xy(b, b[2]))
+
+
+def slupek(p, r, v, kol, lit):
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor("#141418"))
+    p.drawRoundedRect(r.adjusted(0, 0, 0, -14), 3, 3)
+    h = (r.height() - 14) * max(0.0, min(1.0, v))
+    p.setBrush(QColor(kol))
+    p.drawRoundedRect(QRectF(r.left(), r.bottom() - 14 - h, r.width(), h), 3, 3)
+    M.txt(p, QRectF(r.left() - 4, r.bottom() - 13, r.width() + 8, 13), f"{round(v * 100)}", M.BIALY, 2, 10)
+
+
+def bieg(p, r, z):
+    g = z.get("Gear")
+    t = "R" if g == -1 else "N" if g == 0 else str(g if g is not None else "–")
+    rpm, sh = z.get("RPM") or 0, z.get("PlayerCarSLShiftRPM") or 0
+    if sh > 0:  # pasek obrotów: zielony, pomarańczowy przed zmianą biegu, czerwony na zmianę
+        u = max(0.0, min(1.0, rpm / sh))
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#141418"))
+        p.drawRoundedRect(QRectF(r.left(), r.top() + 2, r.width(), 5), 2, 2)
+        p.setBrush(QColor(ZLE if u >= 1 else M.POMAR if u > .9 else GAZ))
+        p.drawRoundedRect(QRectF(r.left(), r.top() + 2, r.width() * u, 5), 2, 2)
+    M.txt(p, QRectF(r.left(), r.top() + 8, r.width(), 42), t, ZLE if sh > 0 and rpm >= sh else M.BIALY, 2, 34)
+    M.txt(p, QRectF(r.left(), r.top() + 50, r.width(), 18), f"{(z.get('Speed') or 0) * 3.6:.0f}", M.BIALY, 2, 15)
+    M.txt(p, QRectF(r.left(), r.top() + 66, r.width(), 14), "km/h", M.SZARY, 2, 10, False)
+
+
+def kierownica(p, c, kat):
+    p.save()
+    p.translate(c)
+    p.rotate(-math.degrees(kat))  # w grze dodatni kąt to skręt w lewo
+    p.setBrush(Qt.NoBrush)
+    p.setPen(QPen(QColor(M.BIALY), 4))
+    p.drawEllipse(QPointF(0, 0), 26, 26)
+    p.setPen(QPen(QColor(M.BIALY), 3, Qt.SolidLine, Qt.RoundCap))
+    p.drawLine(QPointF(-24, 2), QPointF(-7, 4)), p.drawLine(QPointF(24, 2), QPointF(7, 4)), p.drawLine(QPointF(0, 9), QPointF(0, 24))
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(M.BIALY))
+    p.drawEllipse(QPointF(0, 4), 7, 7)
+    p.setBrush(QColor(M.POMAR))
+    p.drawRoundedRect(QRectF(-3, -29, 6, 7), 1.5, 1.5)
+    p.restore()
+    M.txt(p, QRectF(c.x() - 34, c.y() + 30, 68, 14), f"{-math.degrees(kat):+.0f}°", M.SZARY, 2, 10, False)
