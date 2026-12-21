@@ -1,11 +1,11 @@
 {
-"wersja": "1.12.2",
+"wersja": "1.12.3",
 "baza": 1,
 "opis": [
-"Kompakt, okienko Paliwo: w kolumnie PIT W. pistolet do tankowania – zielony, gdy po zjeździe teraz pełny bak wystarczy do mety, szary, gdy jeszcze nie"
+"Kompakt: opona jak w klasycznym wyglądzie (D sucha, W mokra) z numerem okrążenia w stincie"
 ],
 "opis_en": [
-"Compact, Fuel overlay: a fuel nozzle in the PIT W. column – green when a full tank from a stop now lasts to the finish, grey when it doesn't yet"
+"Compact: tire icon as in the Classic style (D dry, W wet) with the lap of the stint"
 ],
 "pliki": {
 "__pycache__/ai.cpython-312.pyc": [
@@ -13,7 +13,7 @@
 23872
 ],
 "__pycache__/aktualizacja.cpython-312.pyc": [
-"88b61de2903998bd8cba03c414508a4952115a9c23941f71b3150c5f84abe800",
+"cf0edeaaab573e0cdb4fc41741e158db283a0af0537a651636bed6f00be6feb9",
 17511
 ],
 "__pycache__/boks.cpython-312.pyc": [
@@ -65,8 +65,8 @@
 10551
 ],
 "__pycache__/motyw.cpython-312.pyc": [
-"b042c21c9491f2025bbd489e229a58997adfb9f9a45a8414453dcbf346484379",
-54624
+"f2fdb6703e59337f8ba88be11d8aa7a4cfd3ffbbe69b8ea079d3d767337997ee",
+54472
 ],
 "__pycache__/nadwozia.cpython-312.pyc": [
 "e49c498a2017491a3113a705b02a8dab71f12c2f3ad9f98c7d379f52aee88b32",
@@ -125,7 +125,7 @@
 14690
 ],
 "aktualizacja.py": [
-"571805c50cf2cda6395fb9ff5152263b626d2b3be3ea97785d6a33f25d3dd135",
+"80ed8ce1c4432808d336a4eb5d6e57ac3e20447245d05e0d5570ee7f76328433",
 7973
 ],
 "boks.py": [
@@ -149,7 +149,7 @@
 23654
 ],
 "en/__pycache__/aktualizacja.cpython-312.pyc": [
-"564c26e10d48fe688e271d9c36de1e83be0be1344ec3bcd9a1360f3f5187eb0f",
+"ac5090098b78df17ba90f0d6a18ea3d4ddba525d6aeb6d9968f1a81324e9211c",
 17653
 ],
 "en/__pycache__/boks.cpython-312.pyc": [
@@ -201,8 +201,8 @@
 10618
 ],
 "en/__pycache__/motyw.cpython-312.pyc": [
-"4b776e879390913bcde4b4e45d37f2ed71b43f4fafd343e978bc87de2a4a8512",
-54591
+"4e3f8a637179c2cd7ee7ebca42a4e221b3497e8bfa1a21538af810c0c92e30c7",
+54439
 ],
 "en/__pycache__/nadwozia.cpython-312.pyc": [
 "1df802728a0cdb183cc13c6e0020401b233e6c2cf44108f29fd699cd848cf6f1",
@@ -261,7 +261,7 @@
 14601
 ],
 "en/aktualizacja.py": [
-"67eee98332be144c929af060227332b445cc54e15114905c9a8eaede6d5537df",
+"4bc79b8bb767a2946cb71e90bf9a85ad847353aa22d77c736338dd8bcb7d9522",
 8021
 ],
 "en/boks.py": [
@@ -313,8 +313,8 @@
 5338
 ],
 "en/motyw.py": [
-"81fef0a5312234fcd56fa882deaebe73a1bcbb0d9f71cb753dcf51f9927ec248",
-27615
+"69e661264fcd6f1d22e9cbb063d36fa8df0ae655cda3d1007eaa684e8c1d0157",
+27573
 ],
 "en/nadwozia.py": [
 "76d94be919a94d71549ba21c112720b44dd263ebf798f5785abd9d02c8780e49",
@@ -433,8 +433,8 @@
 1313590
 ],
 "motyw.py": [
-"c33cd2e4eedb67fdc58c3a61f7b94fbc52e90d6fafe5eccd621116eecc845147",
-27631
+"f48f689eb72e6bd148321897266614dd034fd8f77a59fce5aa01555f53677507",
+27589
 ],
 "nadwozia.py": [
 "76d94be919a94d71549ba21c112720b44dd263ebf798f5785abd9d02c8780e49",
