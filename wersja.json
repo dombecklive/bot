@@ -1,13 +1,11 @@
 {
-"wersja": "1.11.2",
+"wersja": "1.11.3",
 "baza": 1,
 "opis": [
-"Ikonka głośnika w Relative i Wynikach przy kierowcy, który właśnie mówi na czacie głosowym",
-"Osobny przełącznik: przewidywane zmiany SR i iRatingu w ramce licencji (Relative i Wyniki)"
+"Gdy kierowca mówi na czacie głosowym, zamiast jego numeru auta w Relative i Wynikach pokazuje się głośnik"
 ],
 "opis_en": [
-"Speaker icon in Relative and Standings next to the driver talking on voice chat",
-"Separate toggle for predicted SR and iRating changes in the license frame (Relative and Standings)"
+"When a driver talks on voice chat, a speaker replaces their car number in Relative and Standings"
 ],
 "pliki": {
 "__pycache__/ai.cpython-312.pyc": [
@@ -15,7 +13,7 @@
 23872
 ],
 "__pycache__/aktualizacja.cpython-312.pyc": [
-"0566f1ac84ef64150f1dbacb3dd1aa974fc2447977a075a08532392fbe9c45d9",
+"dbb4968dd8fca3d6ac69ba6ac748a32b404c64c1c3a828f9dfe7b8680e9a5de9",
 17511
 ],
 "__pycache__/boks.cpython-312.pyc": [
@@ -79,8 +77,8 @@
 2818
 ],
 "__pycache__/panele.cpython-312.pyc": [
-"d461119c8889618186c0ed6b74f4b00a041b1da5098442aefb2135784fdfc7ae",
-211356
+"dac20c6b27ae06b92f6c58ef889c925a6fb03d1a4f2a5c6b9c1de81ea63fcea3",
+211327
 ],
 "__pycache__/przycisk.cpython-312.pyc": [
 "fa4cd87ebc6b18bd26d2c9968f586fc08181c606b4621f8b7b2b545c060c0c18",
@@ -123,7 +121,7 @@
 14690
 ],
 "aktualizacja.py": [
-"086eb248d45f6b59cbd2dba0c87915c93f6a80a19415f8c5c94fc975bf5bd0b0",
+"0e7f8b95022209d0baa7b1cc5a0b5d310f70c900a32def40f3f8bec4435f2ff1",
 7973
 ],
 "boks.py": [
@@ -147,7 +145,7 @@
 23654
 ],
 "en/__pycache__/aktualizacja.cpython-312.pyc": [
-"8a886f639228447705eed478450fa68c8d8a888b5db33d71f9ee8cbd01f47d5e",
+"abb81bbe064814cef3c17533e9d1667a7ea30fe33697af98575dedb1d37b84b4",
 17653
 ],
 "en/__pycache__/boks.cpython-312.pyc": [
@@ -211,8 +209,8 @@
 2821
 ],
 "en/__pycache__/panele.cpython-312.pyc": [
-"7c5fc9aeaefd80351d1051357e1301a5be51b6ae2280bc992aad14fb401a2fe1",
-210420
+"a0924b1047c7b6316f44b7cfb7f91faed0b0ac03b575ebe7dca2f71bb5b81e7c",
+210391
 ],
 "en/__pycache__/przycisk.cpython-312.pyc": [
 "a8bf4af20ffcf0f4da1b86845d11e8754624349b4602cfe3611cbb4423a74802",
@@ -255,7 +253,7 @@
 14601
 ],
 "en/aktualizacja.py": [
-"05799f0fe668f50d66c5fa691e1710d051452d80ddeae86128887cb57f131db5",
+"30e72c5027e7a4f80eb3ae4e5a321c71df2c684e1c1c74e3e1b526de014de0d7",
 8021
 ],
 "en/boks.py": [
@@ -319,8 +317,8 @@
 1716
 ],
 "en/panele.py": [
-"879fb6a9c943e1caae03b232d202ad837517e51443bfe804d5d4dc9ab90a5a2a",
-114866
+"0ec936e5ef14659002e1ad91d2fd6609d90eec44a2c2af4a91314e687dc59ff6",
+114888
 ],
 "en/przycisk.py": [
 "1f5bb654403eac5807ba9d215e7df4c9bc043061e5d18a5e701a9816be71eeec",
@@ -431,8 +429,8 @@
 1716
 ],
 "panele.py": [
-"a3845d19d8168672ea6b05be4c7dac722fdc434f885e989730255677a6bf4216",
-115366
+"ffa58ea3944ffc4502d3be0d08364ab7eaa1ce9c97590154fb479acac1fb2eb5",
+115388
 ],
 "przycisk.py": [
 "f1e6943d343b1a5631f63540496a1e2aa77542649a4ebce6ceb613cdb8211f20",
