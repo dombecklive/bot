@@ -1,0 +1,584 @@
+"""Motyw „Kompakt”: płaskie, gęste okienka na czarnym tle, z flagami krajów.
+
+Rysuje tylko Wyniki, Relative, Pogodę i Paliwo w okienkach nad grą. Dane, kliknięcia i przewijanie są te same co w
+zwykłym wyglądzie; zmienia się tylko rysowanie. Wszystkie grafiki są rysowane tutaj, flagi pochodzą z zestawu
+flag-icons (licencja MIT)."""
+import json
+import math
+import os
+import zipfile
+
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QPainterPath, QPen, QPixmap
+
+import panele as P
+
+NAZWY = ("wyniki", "relative", "pogoda", "strategia")
+CZARNE, WIERSZ2, GLOWA, LINIA = "#e6000000", "#e60b0b0d", "#f0121215", "#2a2a30"
+BIALY, SZARY, CIEMNY = "#f4f4f6", "#9a9aa2", "#5c5c64"
+TURKUS, POMAR, ZOLTY, NIEB, ZIEL, CZERW = "#00e0d0", "#ff8a00", "#ffd600", "#1e7cff", "#1fbf3a", "#e0141e"
+JA_TLO = "#d9603a10"
+H_W = 22  # wysokość wiersza
+FLAGI = {"zolta": ("YELLOW FLAG", ZOLTY, "#111111"), "niebieska": ("BLUE", NIEB, "#ffffff"), "biala": ("WHITE", "#f4f4f6", "#111111"),
+         "zielona": ("GREEN", ZIEL, "#ffffff"), "szachownica": ("CHECKERED", "#f4f4f6", "#111111"), "czarna": ("BLACK FLAG", "#111111", "#ffffff"),
+         "naprawa": ("MEATBALL", "#111111", POMAR), "czerwona": ("RED FLAG", CZERW, "#ffffff"), "dsq": ("DISQUALIFIED", "#111111", "#ffffff")}
+
+_flagi, _kraje = {}, None
+
+
+def flaga(nazwa):
+    """Mała flaga kraju z FlairName gry albo None."""
+    global _kraje
+    if _kraje is None:
+        try:
+            with zipfile.ZipFile(os.path.join(os.path.dirname(os.path.abspath(__file__)), "flagi.zip")) as z:
+                _kraje = json.loads(z.read("kraje.json").decode("utf-8"))
+        except (OSError, KeyError, ValueError, zipfile.BadZipFile):
+            _kraje = {}
+    kod = _kraje.get(str(nazwa or "").strip().lower())
+    if not kod:
+        return None
+    if kod not in _flagi:
+        pm = QPixmap()
+        try:
+            with zipfile.ZipFile(os.path.join(os.path.dirname(os.path.abspath(__file__)), "flagi.zip")) as z:
+                pm.loadFromData(z.read(kod + ".png"))
+        except (OSError, KeyError, zipfile.BadZipFile):
+            pass
+        _flagi[kod] = pm if not pm.isNull() else None
+    return _flagi[kod]
+
+
+def wlaczony(panel):
+    return panel.osobny and panel.ust.get("motyw") == "kompakt" and panel.nazwa in NAZWY
+
+
+# --- drobne elementy ---------------------------------------------------------------
+def txt(p, r, t, kolor=BIALY, strona=0, px=12.5, grubo=True):
+    P.pisz(p, px, grubo, P.POLG if grubo else P.INTER)
+    P.tekst(p, r, t, kolor, strona)
+
+
+def prost(p, r, kolor):
+    p.fillRect(r, QColor(kolor))
+
+
+def szer(t, px=12.5, grubo=True):
+    return P.szer_pisma(P.POLG if grubo else P.INTER, px, str(t), grubo)
+
+
+def kreska(p, x, y, h):
+    p.fillRect(QRectF(x, y, 1, h), QColor("#55555c"))
+
+
+def rysuj_flage(p, x, y, kraj):
+    pm = flaga(kraj)
+    if pm:
+        p.drawPixmap(QRectF(x, y, 18, 12.5), pm, QRectF(pm.rect()))
+        p.setPen(QPen(QColor("#40ffffff"), .6))
+        p.setBrush(Qt.NoBrush)
+        p.drawRect(QRectF(x, y, 18, 12.5))
+
+
+def opona(p, x, y, mokra, ile):
+    """Kółko opony z liczbą okrążeń w zaokrąglonej ramce."""
+    p.setPen(QPen(QColor("#6a6a72"), 1))
+    p.setBrush(QColor("#0c0c0e"))
+    p.drawRoundedRect(QRectF(x, y + 2, 36, H_W - 6), 8, 8)
+    p.setPen(QPen(QColor("#3aa0ff" if mokra else "#f4f4f6"), 2.2))
+    p.setBrush(QColor("#1a1a1e"))
+    p.drawEllipse(QPointF(x + 8, y + H_W / 2), 5, 5)
+    p.setPen(QPen(QColor("#0c0c0e"), 1.4))
+    p.drawArc(QRectF(x + 3, y + H_W / 2 - 5, 10, 10), 30 * 16, 60 * 16)
+    txt(p, QRectF(x + 14, y, 21, H_W), ile, BIALY, 2, 11.5)
+
+
+def flaga_stanu(p, x, y, ikony):
+    """Ikona stanu auta jak na zdjęciu: kwadrat z kulką (naprawa), czarna flaga, PIT albo trójkąt."""
+    k = next((k for k in ("dsq", "naprawa", "czarna", "zwin", "wypadek", "stanowisko", "boks") if k in (ikony or ())), None)
+    if k is None:
+        return
+    if k == "naprawa":
+        p.setPen(QPen(QColor("#d8d8de"), 1.2))
+        p.setBrush(QColor("#0c0c0e"))
+        p.drawRoundedRect(QRectF(x, y + 4, 16, 14), 2, 2)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(POMAR))
+        p.drawEllipse(QPointF(x + 8, y + 11), 3.6, 3.6)
+    elif k in ("stanowisko", "boks"):
+        txt(p, QRectF(x - 6, y, 28, H_W), "PIT", ZOLTY, 2, 10.5)
+    else:
+        P.ikona(p, k, x, y + 3, 16)
+
+
+def pigulka_ir(p, r, w, zmiana):
+    """iRating na kolorze licencji, z zmianą po wyścigu: 8.8k ⌄ 22."""
+    kol = w.get("lic_kolor") or "#4b5563"
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(kol))
+    p.drawRoundedRect(r, 3, 3)
+    na = P.napis_na(kol)
+    ir = str(w.get("ir") or "–").replace(",", ".")
+    zm = str(w.get("zm") or "").replace("−", "-") if zmiana else ""
+    if zm in ("", "–"):
+        txt(p, r, ir, na, 2, 11.5)
+        return
+    txt(p, QRectF(r.x() + 3, r.y(), 34, r.height()), ir, na, 0, 11.5)
+    s = r.x() + 39
+    gora = not zm.startswith("-")
+    p.setPen(QPen(QColor(na), 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    c, d = r.center().y(), 2.6
+    p.drawPolyline([QPointF(s, c + d), QPointF(s + 3.5, c - d), QPointF(s + 7, c + d)] if gora else
+                   [QPointF(s, c - d), QPointF(s + 3.5, c + d), QPointF(s + 7, c - d)])
+    txt(p, QRectF(r.x() + 46, r.y(), r.width() - 49, r.height()), zm.lstrip("+-"), na, 1, 11.5)
+
+
+def numer(p, r, w, chip):
+    """Numer auta: kolorem klasy albo w pomarańczowej plakietce (auta wokół ciebie)."""
+    nr = "#" + str(w.get("nr") or "")
+    if chip:
+        prost(p, r, POMAR)
+        txt(p, r, nr, "#111111", 2, 12.5)
+    else:
+        txt(p, r, nr, w.get("klasa_kolor") or TURKUS, 0, 12.5)
+
+
+def pozycja(p, r, w):
+    if w.get("radio"):  # mówi na czacie głosowym: zamiast pozycji głośnik
+        P.ikona(p, "radio", r.right() - 17, r.y() + 3, 16)
+        return
+    if w.get("ja"):
+        prost(p, r, w.get("klasa_kolor") or TURKUS)
+        txt(p, r, w.get("poz", ""), P.napis_na(w.get("klasa_kolor") or TURKUS), 2, 12.5)
+    else:
+        txt(p, r.adjusted(0, 0, -3, 0), w.get("poz", ""), BIALY, 1, 12.5)
+
+
+def kropka(p, x, y, w):
+    """Pomarańczowa kropka za nazwiskiem: auto z jakimś stanem (uszkodzenia, kara, boks)."""
+    if w.get("ikony"):
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(POMAR))
+        p.drawEllipse(QPointF(x, y), 3.6, 3.6)
+        p.setBrush(QColor("#ffd27a"))
+        p.drawEllipse(QPointF(x, y), 1.6, 1.6)
+
+
+def kliknij(panel, p, r, w):
+    panel.wiersze.append((p.transform().mapRect(r), w.get("i")))
+
+
+# --- pasek flag i belka sesji ----------------------------------------------------------
+def pasek_flag(p, szer_, flagi):
+    """Kolorowe plakietki flag i linia w kolorze najważniejszej. Bez flag pasek jest pusty, ale miejsce zostaje."""
+    x = 0
+    for k in flagi[:4]:
+        t, tlo, na = FLAGI.get(k, ("", "#333", "#fff"))
+        w = szer(t, 11.5) + (34 if x == 0 else 20)
+        prost(p, QRectF(x, 0, w, 24), tlo)
+        if x == 0:  # chorągiewka przed pierwszą
+            p.setPen(QPen(QColor(na), 1.4))
+            p.drawLine(QPointF(12, 7), QPointF(12, 18))
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(na))
+            p.drawPolygon([QPointF(12.5, 7), QPointF(19, 9.5), QPointF(12.5, 12)])
+            txt(p, QRectF(24, 0, w - 26, 24), t, na, 0, 11.5)
+        else:
+            txt(p, QRectF(x, 0, w, 24), t, na, 2, 11.5)
+        x += w
+    if flagi:
+        prost(p, QRectF(0, 24, szer_, 2.5), FLAGI.get(flagi[0], ("", "#555"))[1])
+
+
+def ikonka(p, kod, x, y, kolor=BIALY):
+    """Małe znaki na belce: zegar, droga, deszcz, kask, strzałki."""
+    p.save()
+    p.translate(x, y)
+    p.setPen(QPen(QColor(kolor), 1.3, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    p.setBrush(Qt.NoBrush)
+    if kod == "zegar":
+        p.drawEllipse(QPointF(6, 6), 5.2, 5.2)
+        p.drawPolyline([QPointF(6, 3), QPointF(6, 6), QPointF(8.4, 7.4)])
+    elif kod == "droga":
+        p.drawLine(QPointF(2, 11.5), QPointF(4.8, 1))
+        p.drawLine(QPointF(10, 11.5), QPointF(7.2, 1))
+        p.drawLine(QPointF(6, 2.5), QPointF(6, 4.5))
+        p.drawLine(QPointF(6, 7), QPointF(6, 9.5))
+    elif kod == "deszcz":
+        p.setBrush(QColor(kolor))
+        s = QPainterPath(QPointF(2, 6.5))
+        s.cubicTo(1, 2, 6, 0, 7.5, 3)
+        s.cubicTo(11, 2.5, 12.5, 6.5, 10, 6.8)
+        s.closeSubpath()
+        p.drawPath(s)
+        for a in (3.5, 6.5, 9.5):
+            p.drawLine(QPointF(a, 8.5), QPointF(a - 1, 11.5))
+    elif kod == "kask":
+        s = QPainterPath(QPointF(1, 9))
+        s.cubicTo(1, 2, 11, 1, 12, 7)
+        s.lineTo(12, 9)
+        s.closeSubpath()
+        p.drawPath(s)
+        p.drawLine(QPointF(5, 6), QPointF(12, 6))
+    elif kod == "sof":
+        p.drawLine(QPointF(1, 6), QPointF(11, 6))
+        p.drawPolyline([QPointF(3.5, 3.5), QPointF(1, 6), QPointF(3.5, 8.5)])
+        p.drawPolyline([QPointF(8.5, 3.5), QPointF(11, 6), QPointF(8.5, 8.5)])
+    p.restore()
+
+
+def belka(p, y, szer_, pola, tlo=GLOWA, h=22):
+    """Pola rozdzielone kreskami: (ikona albo None, tekst)."""
+    prost(p, QRectF(0, y, szer_, h), tlo)
+    x = 6
+    for n, (ik, t) in enumerate(x for x in pola if x[1]):
+        if n:
+            kreska(p, x, y + 6, h - 12)
+            x += 10
+        if ik:
+            ikonka(p, ik, x, y + (h - 12) / 2)
+            x += 15
+        txt(p, QRectF(x, y, szer(t) + 6, h), t, BIALY, 0, 12.5)
+        x += szer(t) + 12
+
+
+def stan_toru(stan):
+    v = info(stan, "stan_toru")
+    return {"Sucho": "Dry", "Prawie sucho": "Mostly dry", "Wilgotno": "Damp", "Mokro": "Wet", "Bardzo mokro": "Very wet"}.get(v, v)
+
+
+def info(stan, k):
+    return ((stan.get("info") or {}).get(k) or {}).get("v", "")
+
+
+# --- Wyniki ------------------------------------------------------------------------------
+# kolumna -> (nagłówek, szerokość, strona)
+KOL_W = [("poz", "", 26, 1), ("nr", "", 40, 0), ("flaga", "", 24, 0), ("kier", "team name", 172, 0), ("ir", "iR", 86, 0),
+         ("gap", "gap", 40, 1), ("int", "int", 36, 1), ("ost", "last", 66, 1), ("lane", "lane", 42, 1), ("box", "box", 50, 1),
+         ("opona", "", 44, 0), ("stan", "", 24, 0), ("avg5", "avg 5", 70, 1)]
+KOL_R = [("poz", "", 26, 1), ("pas", "", 8, 0), ("nr", "", 46, 0), ("flaga", "", 24, 0), ("kier", "", 162, 0), ("ir", "", 42, 0),
+         ("luka", "", 44, 1), ("opona", "", 48, 0), ("stan", "", 24, 0)]
+
+
+def szer_tabeli(kol):
+    return sum(k[2] for k in kol) + 6
+
+
+def wybierz_kompakt(wiersze, ile, o=0, gora=3):
+    """Pierwsze trzy auta, a pod nimi okolica twojego auta. (wiersze, przewinięcie, czy jest przerwa)."""
+    if len(wiersze) <= ile:
+        return wiersze, 0, None
+    gora = min(gora, max(1, ile // 3))
+    sr = "cel" if any(w.get("cel") for w in wiersze) else "ja"
+    ja = next((n for n, w in enumerate(wiersze) if w.get(sr)), 0)
+    reszta = ile - gora
+    baza = gora if ja < ile - 1 else min(max(gora, ja - (reszta - 1) // 2), len(wiersze) - reszta)
+    od = max(gora, min(baza + o, len(wiersze) - reszta))
+    return wiersze[:gora] + wiersze[od:od + reszta], od - baza, gora if od > gora else None
+
+
+def grupy_wynikow(panel):
+    """Jak Panel.grupy, ale z trzema pierwszymi i przerwą; zapamiętuje przewijanie tak samo."""
+    panel.calosc = {}
+    kl = panel.stan.get("wyniki") or []
+    if not panel.u["wszystkie"]:
+        ogl = [k for k in kl if any(r.get("cel") for r in k["wiersze"])]
+        kl = [k for k in (ogl or kl) if ogl or k["moja"]]
+        ile = {k["nazwa"]: panel.u["ile"] for k in kl}
+    else:
+        ile = {k["nazwa"]: panel.u["ile_ja" if k["moja"] else "ile_in"] or 3 * any(r.get("cel") for r in k["wiersze"]) for k in kl}
+    w = []
+    for k in kl:
+        n = ile[k["nazwa"]]
+        if n <= 0:
+            continue
+        rows, o, przerwa = wybierz_kompakt(k["wiersze"], n, panel.prz.get(k["nazwa"], 0))
+        if k["nazwa"] in panel.prz:
+            panel.prz[k["nazwa"]] = o
+        panel.calosc[k["nazwa"]] = (k["wiersze"], rows)
+        w.append((k, rows, przerwa))
+    return w
+
+
+def rozmiar(panel):
+    s = panel.stan
+    if panel.nazwa == "wyniki":
+        h = 26 + 4 + 22  # pasek flag, odstęp, belka sesji
+        for k, rows, przerwa in grupy_wynikow(panel):
+            h += 22 + 16 + len(rows) * H_W + (8 if przerwa else 0) + 4
+        return szer_tabeli(KOL_W), max(h, 120)
+    if panel.nazwa == "relative":
+        rows = panel.grupy()[0][1]
+        return szer_tabeli(KOL_R), 22 + max(1, len(rows)) * H_W + 2
+    if panel.nazwa == "pogoda":
+        return 324, 336
+    if panel.nazwa == "strategia":
+        return 522, 222
+    return 300, 100
+
+
+def maluj(panel, p):
+    {"wyniki": maluj_wyniki, "relative": maluj_relative, "pogoda": maluj_pogode, "strategia": maluj_paliwo}[panel.nazwa](panel, p)
+
+
+def wiersz_tabeli(panel, p, y, w, kol, szer_, nr_chip, n):
+    prost(p, QRectF(0, y, szer_, H_W), WIERSZ2 if n % 2 else CZARNE)
+    if w.get("ja"):
+        prost(p, QRectF(0, y, szer_, H_W), JA_TLO)
+    if w.get("cel"):
+        p.setPen(QPen(QColor(ZOLTY), 1))
+        p.setBrush(Qt.NoBrush)
+        p.drawRect(QRectF(.5, y + .5, szer_ - 1, H_W - 1))
+    kliknij(panel, p, QRectF(0, y, szer_, H_W), w)
+    x, szary = 3, w.get("okr_roznica") not in (0, None) or w.get("boks")
+    for k, _, sz, strona in kol:
+        r = QRectF(x, y, sz, H_W)
+        if k == "poz":
+            pozycja(p, r.adjusted(0, 1, 0, -1), w)
+        elif k == "pas":
+            prost(p, QRectF(x + 1, y + 1, 4, H_W - 2), w.get("klasa_kolor") or TURKUS)
+        elif k == "nr":
+            numer(p, r.adjusted(2, 2, -2, -2) if nr_chip else r.adjusted(4, 0, 0, 0), w, nr_chip)
+        elif k == "flaga":
+            rysuj_flage(p, x + 3, y + (H_W - 12.5) / 2, w.get("kraj"))
+        elif k == "kier":
+            t = w.get("pelne") or w.get("kier") or ""
+            txt(p, QRectF(x, y, sz - 14, H_W), t, SZARY if szary and not w.get("ja") else BIALY, 0, 12.5)
+            kropka(p, x + min(sz - 10, szer(t) + 9), y + H_W / 2, w)
+        elif k == "ir":
+            if w.get("ir") not in (None, "", "–"):
+                pigulka_ir(p, QRectF(x + 2, y + 4, sz - 4, H_W - 8), w, panel.nazwa == "wyniki" and panel.u.get("zm_pokaz", True))
+        elif k == "lane":
+            if w.get("t_aleja"):
+                txt(p, r, w["t_aleja"], POMAR, 1, 12.5)
+        elif k == "box":
+            if w.get("t_boks"):
+                txt(p, r, f"[{w['t_boks']}]", POMAR, 1, 12.5)
+        elif k == "opona":
+            st = str(w.get("stint") or "")
+            if w.get("opona") or st not in ("", "–"):
+                opona(p, x + 4, y, w.get("opona") == "mokra", st.rstrip("+") if st not in ("", "–") else "")
+        elif k == "stan":
+            flaga_stanu(p, x + 4, y, w.get("ikony"))
+        else:
+            v = w.get({"ost": "ost", "avg5": "avg5", "gap": "gap", "int": "int", "luka": "luka"}[k], "")
+            v = "" if v in ("–", "lider") else str(v).replace("−", "-")
+            if k == "luka":
+                v = v.lstrip("+-")
+            txt(p, r.adjusted(0, 0, -2, 0), v, BIALY, strona, 12.5)
+        x += sz
+
+
+def maluj_wyniki(panel, p):
+    s = panel.stan
+    szer_ = szer_tabeli(KOL_W)
+    pasek_flag(p, szer_, s.get("flagi") or [])
+    y = 30
+    belka(p, y, szer_, [(None, {"Wyścig": "RACE", "Kwalifikacje": "QUALIFY", "Trening": "PRACTICE"}.get(info(s, "sesja"), info(s, "sesja").upper())),
+                        (None, info(s, "okr_z")), (None, info(s, "czas_z") or info(s, "zostalo")), ("zegar", info(s, "gra")),
+                        ("deszcz", info(s, "deszcz") if info(s, "deszcz") not in ("", "nie") else ""), ("droga", stan_toru(s))])
+    y += 22
+    panel.pola_kl = []
+    for k, rows, przerwa in grupy_wynikow(panel):
+        kolor = k.get("kolor") or TURKUS
+        prost(p, QRectF(0, y, szer_, 22), GLOWA)
+        w_ = szer(k["nazwa"], 12.5) + 12
+        prost(p, QRectF(0, y, w_, 22), kolor)
+        txt(p, QRectF(0, y, w_, 22), k["nazwa"], P.napis_na(kolor), 2, 12.5)
+        x = w_ + 8
+        ikonka(p, "kask", x, y + 5, BIALY)
+        txt(p, QRectF(x + 16, y, 40, 22), str(len(k["wiersze"])), BIALY, 0, 12.5)
+        x += 22 + szer(str(len(k["wiersze"])))
+        if k.get("sof"):
+            ikonka(p, "sof", x, y + 5, BIALY)
+            txt(p, QRectF(x + 16, y, 60, 22), f"{k['sof'] / 1000:.1f}k", BIALY, 0, 12.5)
+        prost(p, QRectF(0, y + 22, szer_, 1.5), kolor)
+        y += 24
+        x = 3
+        prost(p, QRectF(0, y, szer_, 15), CZARNE)
+        for kk, nag, sz, strona in KOL_W:
+            if nag:
+                txt(p, QRectF(x, y, sz - 2, 14), nag, BIALY, strona if kk != "kier" else 0, 10.5)
+            x += sz
+        y += 15
+        y0 = y
+        for n, w in enumerate(rows):
+            if przerwa and n == przerwa:
+                y += 8
+            wiersz_tabeli(panel, p, y, w, KOL_W, szer_, n >= (przerwa or 99), n)
+            y += H_W
+        panel.pola_kl.append((p.transform().mapRect(QRectF(0, y0, szer_, y - y0)), k["nazwa"]))
+        y += 4
+
+
+# --- Relative -----------------------------------------------------------------------------
+def maluj_relative(panel, p):
+    s = panel.stan
+    szer_ = szer_tabeli(KOL_R)
+    inc = info(s, "inc")
+    belka(p, 0, szer_, [("zegar", info(s, "zostalo")), ("droga", info(s, "tor_t").replace("°", "°C") if info(s, "tor_t") else ""),
+                        ("sof", f"{int(info(s, 'sof')) / 1000:.1f}k" if str(info(s, "sof")).isdigit() else ""), (None, inc)])
+    panel.pola_kl = []
+    rows = panel.grupy()[0][1]
+    y = 22
+    for n, w in enumerate(rows):
+        wiersz_tabeli(panel, p, y, w, KOL_R, szer_, True, n)
+        y += H_W
+    panel.pola_kl.append((p.transform().mapRect(QRectF(0, 22, szer_, y - 22)), ""))
+
+
+# --- Pogoda -------------------------------------------------------------------------------
+def maluj_pogode(panel, p):
+    s = panel.stan
+    g = s.get("pogoda_g") or {}
+    teraz = (g.get("hist") or [{}])[-1]
+    W, H = rozmiar(panel)
+    prost(p, QRectF(0, 0, W, H), CZARNE)
+    prost(p, QRectF(0, 0, W, 40), GLOWA)
+    txt(p, QRectF(14, 0, 160, 40), "INFO PANEL", BIALY, 0, 12)
+    deszcz = teraz.get("deszcz", 0) or 0
+    opis = "Rain" if deszcz > .01 else {0: "Clear", 1: "Partly cloudy", 2: "Mostly cloudy", 3: "Overcast"}.get(teraz.get("niebo"), "")
+    txt(p, QRectF(W - 120, 0, 106, 40), opis, BIALY, 1, 13)
+    if deszcz > .01:
+        ikonka(p, "deszcz", W - 32 - szer(opis, 13), 14, "#46b4ff")
+    pol = W / 2
+    for x0, y0, w_, h_ in ((pol, 40, pol, 74), (pol, 114, pol, 74), (0, 188, pol, 74), (pol, 188, pol, 74), (0, 262, pol, 74), (pol, 262, pol, 74)):
+        p.setPen(QPen(QColor(LINIA), 1))
+        p.setBrush(Qt.NoBrush)
+        p.drawRect(QRectF(x0 + .5, y0 + .5, w_ - 1, h_ - 1))
+    p.setPen(QPen(QColor(LINIA), 1))
+    p.drawRect(QRectF(.5, 40.5, pol - 1, 147))
+    # Kompas: igła wskazuje, skąd wieje
+    c, R = QPointF(pol / 2, 114), 60
+    p.setPen(QPen(QColor("#3a3a42"), 1.5))
+    p.setBrush(QColor("#141418"))
+    p.drawEllipse(c, R, R)
+    p.setBrush(QColor("#1c1c22"))
+    p.drawEllipse(c, 27, 27)
+    for n, lit in enumerate("NESW"):
+        a = math.radians(n * 90 - 30)
+        txt(p, QRectF(c.x() + 47 * math.sin(a) - 8, c.y() - 47 * math.cos(a) - 8, 16, 16), lit, SZARY, 2, 9)
+    kat = float(teraz.get("skad", 0) or 0)
+    for d, kol, sz in ((-1, "#5ad2ff", 9), (1, "#2a94d8", 6)):
+        tip = QPointF(c.x() + d * -54 * math.sin(kat), c.y() - d * -54 * math.cos(kat))
+        baza = QPointF(c.x() + d * -30 * math.sin(kat), c.y() - d * -30 * math.cos(kat))
+        n_ = QPointF(math.cos(kat) * sz / 2, math.sin(kat) * sz / 2)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(kol))
+        p.drawPolygon([tip, baza + n_, baza - n_])
+    txt(p, QRectF(c.x() - 30, c.y() - 15, 60, 22), f"{teraz.get('wiatr', 0) or 0:.1f}", BIALY, 2, 17)
+    txt(p, QRectF(c.x() - 30, c.y() + 5, 60, 12), "KPH", SZARY, 2, 8)
+
+    def pole_(x0, y0, nag, wart, jedn="", kolor=BIALY):
+        txt(p, QRectF(x0 + 14, y0 + 10, 140, 16), nag, BIALY, 0, 11)
+        txt(p, QRectF(x0 + 14, y0 + 30, 150, 30), wart, kolor, 0, 21)
+        if jedn:
+            txt(p, QRectF(x0 + 16 + szer(wart, 21), y0 + 40, 30, 18), jedn, BIALY, 0, 10.5)
+    stopnie = math.degrees(kat) % 360
+    strona = "N NE E SE S SW W NW".split()[round(stopnie / 45) % 8]
+    txt(p, QRectF(pol + 14, 50, 140, 16), "WIND FROM", BIALY, 0, 11)
+    txt(p, QRectF(pol + 14, 70, 40, 30), strona, BIALY, 0, 19)
+    txt(p, QRectF(pol + 18 + szer(strona, 19), 78, 60, 18), f"{stopnie:.0f}°", BIALY, 0, 11)
+    pole_(pol, 114, "RAIN", f"{deszcz * 100:.1f}", "%", "#46b4ff")
+    prost(p, QRectF(pol + 14, 177, (pol - 40) * min(1.0, deszcz), 3), "#46b4ff")
+    pole_(0, 188, "AIR", f"{teraz['temp']:.1f}" if isinstance(teraz.get("temp"), (int, float)) else str(g.get("pow") or "").replace("°C", "").strip(), "°C")
+    pole_(pol, 188, "TRACK", f"{g['tor_v']:.1f}" if isinstance(g.get("tor_v"), (int, float)) else str(g.get("tor") or "").replace("°C", "").strip(), "°C")
+    pole_(0, 262, "HUMIDITY", f"{(teraz.get('wilg', 0) or 0) * 100:.1f}", "%")
+    txt(p, QRectF(pol + 14, 272, 140, 16), "TRACK STATE", BIALY, 0, 11)
+    st = stan_toru(s) or "–"
+    mokro = st in ("Wet", "Very wet", "Damp")
+    r = QRectF(pol + 14, 298, szer(st, 13) + 30, 24)
+    p.setPen(QPen(QColor("#2f7dff" if mokro else "#5c5c64"), 1.4))
+    p.setBrush(QColor("#0f2a5a" if mokro else "#1c1c22"))
+    p.drawRoundedRect(r, 12, 12)
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor("#7fb4ff" if mokro else SZARY))
+    p.drawEllipse(QPointF(r.x() + 11, r.center().y()), 2.6, 2.6)
+    txt(p, r.adjusted(18, 0, 0, 0), st, BIALY, 0, 13)
+
+
+# --- Paliwo -------------------------------------------------------------------------------
+def czas_mm(t):
+    return "" if t is None else f"{int(t // 60)}:{int(t % 60):02d}"
+
+
+def auto_boks(p, x, y, kolor):
+    """Sylwetka auta jak w znaku okna zjazdu."""
+    p.setPen(QPen(QColor(kolor), 1.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    p.setBrush(Qt.NoBrush)
+    s = QPainterPath(QPointF(x, y + 7))
+    for a, b in ((3, 7), (6, 3), (13, 2), (18, 5), (22, 6), (24, 8), (23, 9), (1, 9)):
+        s.lineTo(x + a, y + b)
+    s.closeSubpath()
+    p.drawPath(s)
+
+
+def maluj_paliwo(panel, p):
+    d = panel.stan.get("paliwo_g") or {}
+    W, H = rozmiar(panel)
+    prost(p, QRectF(0, 0, W, H), CZARNE)
+    info_ = panel.stan
+    txt(p, QRectF(6, 2, 110, 18), f"ST: {czas_mm(d.get('st_t'))}" if d.get("st_t") is not None else "ST: –", BIALY, 0, 13)
+    kreska(p, 92, 6, 12)
+    txt(p, QRectF(104, 2, 140, 18), info(info_, "okr_z"), BIALY, 0, 13)
+    txt(p, QRectF(10, 22, 40, 16), "FUEL", BIALY, 0, 11)
+    txt(p, QRectF(48, 21, 90, 18), f"{d.get('paliwo', 0) or 0:.2f}", BIALY, 0, 13)
+    txt(p, QRectF(54 + szer(f"{d.get('paliwo', 0) or 0:.2f}", 13), 23, 20, 16), "L", BIALY, 0, 10)
+    razem = d.get("razem")
+    txt(p, QRectF(130, 22, 50, 16), "RACE", BIALY, 0, 11)
+    rz = "–" if razem is None else f"{razem:.2f}"
+    txt(p, QRectF(172, 21, 70, 18), rz, BIALY, 0, 13)
+    txt(p, QRectF(178 + szer(rz, 13), 23, 40, 16), "laps", BIALY, 0, 10)
+    xs = (100, 176, 248, 324, 392, 462)
+    for x, t in zip(xs, ("AVG", "LAPS", "EMPTY", "STINT", "REFUEL", "PIT W.")):
+        txt(p, QRectF(x - 30, 40, 66, 16), t, BIALY, 2, 11)
+    ok, bak, f = d.get("okr_t") or 0, d.get("bak") or 0, d.get("paliwo", 0) or 0
+    wiersze = [x for x in d.get("wiersze") or [] if x[0] in ("Średnie", "Ostatnie")]
+    for n, x in enumerate(sorted(wiersze, key=lambda q: q[0] != "Średnie")):
+        y = 56 + n * 19
+        txt(p, QRectF(6, y, 60, 18), "AVG 5L" if x[0] == "Średnie" else "LAST", BIALY, 0, 11.5)
+        zuz = x[1]
+        if not zuz:
+            continue
+        okr = f / zuz
+        w = (f"{zuz:.2f}", f"{okr:.2f}", czas_mm(okr * ok) if ok else "–", f"{bak / zuz:.2f}" if bak else "–")
+        for xx, v in zip(xs, w):
+            txt(p, QRectF(xx - 34, y, 68, 18), v, BIALY, 2, 13)
+        dolej = x[3] if len(x) > 3 else None
+        if dolej is not None:
+            r = QRectF(xs[4] - 32, y + 2, 64, 14)
+            prost(p, r, ZIEL if n == 0 else CZERW)
+            txt(p, r, f"{dolej:.2f}", BIALY, 2, 12)
+        zj = d.get("zjazd")
+        kol = ZIEL if zj is not None and d.get("okr") is not None and zj <= d["okr"] else "#8a8a92"
+        auto_boks(p, xs[5] - 12, y + 4, kol if n == 0 else ("#2fd08a" if kol == ZIEL else "#5a5a62"))
+    # Pasek baku: ile zostało i na jak długo
+    y = 98
+    u = max(0.0, min(1.0, f / bak)) if bak else 0
+    prost(p, QRectF(6, y, W - 12, 16), "#5a5a60")
+    prost(p, QRectF(6, y, (W - 12) * u, 16), "#ffa000")
+    txt(p, QRectF(12, y, 80, 16), "EMPTY", "#111111", 0, 11.5)
+    sp = d.get("prognoza") or (wiersze[0][1] if wiersze else None)
+    txt(p, QRectF(W - 100, y, 92, 16), czas_mm(f / sp * ok) if sp and ok else "", BIALY, 1, 12.5)
+    txt(p, QRectF(8, 126, 100, 16), "TARGET", BIALY, 0, 11.5)
+    if sp:
+        t = f"{sp:.2f}"
+        txt(p, QRectF(W - 200, 126, 192 - szer(" L/lap", 10.5) - 2, 16), "Now " + t, BIALY, 1, 12)
+        txt(p, QRectF(W - 8 - szer(" L/lap", 10.5), 128, 60, 14), " L/lap", BIALY, 0, 10.5)
+    cele = d.get("zasieg") or []
+    bw = (W - 16) / 3
+    for n in range(3):
+        r = QRectF(6 + n * (bw + 2), 144, bw, 52)
+        wyroz = n == 1 and len(cele) > 1 or n == 0 and len(cele) == 1
+        prost(p, r, "#1c2a3d" if wyroz else "#0c0c0e")
+        p.setPen(QPen(QColor("#3c3c44"), 1))
+        p.setBrush(Qt.NoBrush)
+        p.drawRect(r.adjusted(.5, .5, -.5, -.5))
+        if n < len(cele):
+            okr_, _, cel = cele[n]
+            txt(p, QRectF(r.x(), r.y() + 3, bw, 16), f"{okr_} laps", BIALY, 2, 11.5)
+            txt(p, QRectF(r.x(), r.y() + 19, bw, 30), f"{cel:.2f}", BIALY, 2, 21)
+    prost(p, QRectF(W * .23, 205, W * .54, 3), "#2a2a30")
+    if cele and sp:
+        u = max(0.0, min(1.0, (cele[0][2] - sp) / max(.01, cele[0][2] - cele[-1][2]))) if len(cele) > 1 else 0
+        prost(p, QRectF(W * .23, 205, W * .54 * max(.08, u), 3), "#2f8cff")

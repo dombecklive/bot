@@ -1,0 +1,2819 @@
+"""iRacing Inżynier - małe okno programu."""
+import json
+import math
+import os
+import re
+import secrets
+import sys
+import time
+
+import jezyk
+
+TU = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if False and os.path.exists(os.path.join(TU, "en", "inzynier.py")):
+    import aktualizacja
+    if aktualizacja.na_starcie():  # tutaj, bo nieudana aktualizacja mogła zepsuć pliki angielskiej wersji
+        aktualizacja.uruchom_ponownie()
+        os._exit(0)
+    for m, x in list(sys.modules.items()):  # polskie pliki wczytane po drodze
+        if m != "__main__" and os.path.dirname(os.path.abspath(getattr(x, "__file__", None) or "")) == TU:
+            del sys.modules[m]
+    sys.path.insert(0, os.path.join(TU, "en"))  # angielska wersja to te same pliki z angielskimi napisami
+    import inzynier
+    inzynier.main()
+    os._exit(0)
+
+import glos
+
+if sys.stdout is None or os.path.basename(sys.executable).lower() == "inzynier.exe":
+    _log = os.path.join(glos.DANE, "log.txt")  # dopisujemy, bo drugie kliknięcie ikony nie może skasować dziennika
+    sys.stdout = sys.stderr = open(_log, "a" if os.path.exists(_log) and os.path.getsize(_log) < 300000 else "w",
+                                   encoding="utf-8", buffering=1)
+    print(time.strftime("== %Y-%m-%d %H:%M:%S"), flush=True)
+
+import threading
+import traceback
+
+ZAPIS = threading.Lock()
+
+import aktualizacja
+
+if __name__ == "__main__" and aktualizacja.na_starcie():  # zanim wczytają się pliki, które mogą być zepsute
+    aktualizacja.uruchom_ponownie()
+    os._exit(0)
+
+import irsdk
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import (QColor, QDesktopServices, QGuiApplication, QIcon, QLinearGradient, QPainter,
+                           QPainterPath, QPen)
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout,
+                               QLabel, QLineEdit, QMenu, QPushButton, QScrollArea, QSizePolicy, QSlider, QStackedWidget, QSystemTrayIcon, QToolTip, QVBoxLayout,
+                               QWidget)
+
+import ai
+import demo
+import druzyna
+import info
+import komendy
+import kontrola
+import panele
+import przycisk
+import radar
+import silnik
+import styl
+import trener
+
+irsdk.print = lambda *a, **k: None  # biblioteka co sekundę pisze, że iRacing nie działa
+PLIK = os.path.join(glos.DANE, "ustawienia.json")
+JEZYK = "en"
+from panele import (AKC, AKC2, CZERW, EXO, FLAGI, INTER, KOL_CZASU, MONO, PANEL, PANEL2, POLG, SZARY, SZER_T, TLO,
+                    TXT, ZIEL, ZOLTE_TLO, ZOLTY, mieszaj, pole, pisz, tekst, trojkat)
+
+SZER = SZER_T + 28  # szerokość karty w overlay; tabele mogą być szersze
+WMAX, HMAX = 1000, 740  # okno systemowe w overlay, reszta poza kartą jest przezroczysta
+W0, H0 = 940, 600  # zwykłe okno, takie samo na każdej zakładce; mnoży się przez skalę monitora
+PAS = 52  # wysokość paska zakładek z odstępem
+PANELE = tuple(panele.NAZWY)
+ROZMOWA = {0: 'Off', 1: 'Essentials only', 2: 'Normal', 3: 'Full'}
+ROZMOWA_OPIS = {0: 'Never speaks first, but answers when you ask.',
+                1: 'Fuel and pit calls, penalties, yellow flags, rain and the pit stall countdown.',
+                2: 'The essentials, plus position, rivals, blue flags, track state, pit stop times and coaching tips.',
+                3: "Everything in Normal, plus a report every lap: your time, gaps, rivals' tires, fuel and track temperature."}
+KATEGORIE = [("glos", 'Voice and microphone'), ("inzynier", 'Engineer and pit stops'), ("spotter", "Spotter"), ("trener", 'Coach'), ("overlay", "Overlay"),
+             ("przyciski", 'Buttons'), ("zespol", 'Team'), ("ai", 'AI agent'), ("program", 'App')]
+SEKCJE_OG = {'Voice': "glos", 'Engineer': "inzynier", 'Pit stop': "inzynier", 'Penalties': "inzynier", 'Strategy': "inzynier", "Spotter": "spotter", 'Cars alongside': "spotter", 'What it calls': "spotter", 'On-screen spotter': "spotter",
+             'Team data': "zespol", 'AI agent': "ai", 'Wheel buttons and keys': "przyciski", 'Overlay in iRacing': "overlay", 'Window': "program", 'Updates': "program", 'Language': "program"}
+SEKCJE_PAN = {'Where to show': 'Overlay', 'Fuel calculator': 'Layout', 'Columns, use the arrows to reorder': 'Columns', 'Top bar': 'Bars',
+              'Bottom bar': 'Bars', 'What it looks at': 'Topics', 'Speaking style': 'Style', 'Corner names': 'Corners', "Race Control": 'Events'}
+STR_PANEL = 4  # numer strony pierwszego panelu
+STR_UST = STR_PANEL + len(PANELE)  # ustawienia wybranego panelu
+# Dodatkowe przyciski: nazwa -> opis w ustawieniach
+BINDY = (("dalej", 'Next tab'), ("wstecz", 'Previous tab'), ("overlay", 'Overlay on / off'), ("trener", 'Coach on / off'), ("radar", 'On-screen spotter on / off'),
+         ("ukryj", 'Show / hide window'), ("plus", 'Fuel +1 lap'), ("minus", 'Fuel −1 lap')) + tuple(
+    ("okno_" + n, f'{o} overlay') for n, o in panele.NAZWY.items())
+
+AI_TRENERA = (("", 'Same as in the AI settings'), ("claude", 'Claude on my subscription, no extra cost'),
+              ("groq", 'Groq, free account'), ("ollama", 'Ollama on this computer'))
+
+IKONY_Z = {0: "flaga", "relative": "relative", "wyniki": "podium", "mapa": "petla", "strategia": "kropla", "pogoda": "chmura", "trener": "cel", "pit": "klucz", "opony": "opona", "szkody": "klucz", "kontrola": "oko"}
+
+STYL = f"""
+* {{ color:{TXT}; font-family:'{INTER}','Segoe UI'; font-size:13px; }}
+#szary {{ color:{SZARY}; font-size:12px; }}
+#tytul {{ font-family:'{EXO}','Segoe UI'; font-size:21px; font-weight:700; color:{ZOLTY}; }}
+#naglowek {{ font-family:'{EXO}','Segoe UI'; font-size:15px; font-weight:700; color:{ZOLTY}; }}
+#mocny {{ font-family:'{POLG}','Segoe UI'; }}
+#panel {{ background:{PANEL}; border:1px solid {PANEL2}; border-radius:7px; }}
+#sekcja {{ font-family:'{EXO}','Segoe UI'; font-size:15px; font-weight:700; color:{ZOLTY}; padding-top:10px; }}
+QPushButton {{ background:{PANEL2}; border:1px solid #4d4d55; border-radius:6px; padding:7px 12px; }}
+QPushButton:hover {{ background:#4a4a52; border-color:#6b6b74; }}
+QPushButton:disabled {{ color:#7d7d86; }}
+QPushButton#glowny {{ background:{AKC}; border-color:{AKC2}; color:#ffffff; font-family:'{POLG}','Segoe UI'; }}
+QPushButton#glowny:hover {{ background:#1a6df0; }}
+QPushButton#maly {{ padding:4px 8px; font-size:12px; }}
+QPushButton#link {{ background:transparent; border-color:transparent; color:{SZARY}; padding:7px 4px; }}
+QPushButton#link:hover {{ color:{TXT}; }}
+QPushButton#kom {{ background:transparent; border-color:transparent; text-align:left; padding:4px 8px; }}
+QPushButton#kom:hover {{ background:{PANEL2}; }}
+QPushButton#nawi, QPushButton#nawi_wl {{ background:transparent; border:0; border-radius:5px; text-align:left; padding:3px 10px; }}
+QPushButton#nawi:hover {{ background:{PANEL2}; }}
+QPushButton#nawi_wl {{ background:{AKC}; color:#ffffff; font-family:'{POLG}','Segoe UI'; }}
+QPushButton#chip, QPushButton#chip_wl {{ padding:4px 11px; font-size:12px; border-radius:5px; }}
+QPushButton#chip_wl {{ background:{AKC}; border-color:{AKC2}; color:#ffffff; }}
+QLineEdit {{ background:{PANEL}; border:1px solid #4d4d55; border-radius:6px; padding:6px 10px; selection-background-color:{AKC}; }}
+QLineEdit:focus {{ border-color:{AKC2}; }}
+QComboBox {{ background:{PANEL}; border:1px solid #4d4d55; border-radius:6px; padding:6px 10px; }}
+QComboBox:hover {{ border-color:#6b6b74; }}
+QComboBox::drop-down {{ border:0; width:22px; }}
+QComboBox QAbstractItemView {{ background:{PANEL}; border:1px solid #4d4d55; selection-background-color:{AKC}; outline:0; }}
+QMenu {{ background:{PANEL}; border:1px solid #4d4d55; padding:4px; }}
+QMenu::item {{ padding:6px 18px; border-radius:4px; }}
+QMenu::item:selected {{ background:{AKC}; }}
+QScrollArea, #przew {{ background:transparent; border:0; }}
+QScrollBar:vertical {{ background:transparent; width:8px; }}
+QScrollBar::handle:vertical {{ background:#5a5a62; border-radius:4px; min-height:30px; }}
+QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page {{ height:0; background:none; }}
+QSlider::groove:horizontal {{ height:4px; background:{PANEL2}; border-radius:2px; }}
+QSlider::sub-page:horizontal {{ background:{AKC}; border-radius:2px; }}
+QSlider::handle:horizontal {{ background:#ffffff; width:14px; height:14px; margin:-5px 0; border-radius:6.9px; }}
+QToolTip {{ background:{PANEL2}; color:{TXT}; border:0; padding:4px; }}
+"""
+
+
+def etyk(t="", nazwa="", zawijaj=False):
+    l = QLabel(t)
+    l.setObjectName(nazwa)
+    l.setWordWrap(zawijaj)
+    l.setIndent(0)
+    return l
+
+
+def na_nacisk(b, fn):
+    """Działa przy wciśnięciu, a nie przy puszczeniu. Gra potrafi w tym czasie zabrać kursor i zwykłe
+    kliknięcie by przepadło."""
+    def wcisnij():
+        b.setDown(False)  # puszczenie może już nie dotrzeć
+        fn()
+    b.pressed.connect(wcisnij)
+
+
+def guzik(t, fn, nazwa="", ostroznie=False):
+    """ostroznie: działa dopiero po puszczeniu, dla rzeczy, których nie da się cofnąć."""
+    b = QPushButton(t)
+    b.setObjectName(nazwa)
+    if ostroznie:
+        b.clicked.connect(lambda: fn())
+    else:
+        na_nacisk(b, fn)
+    b.setCursor(Qt.PointingHandCursor)
+    # Bez fokusu klawisz do mówienia (np. spacja) nie kliknie przycisku w oknie
+    b.setFocusPolicy(Qt.NoFocus)
+    return b
+
+
+def znak(p, rodz, x, y, kolor):
+    """Małe ikony zakładek: proste linie w polu 16 na 16."""
+    p.save()
+    p.translate(x, y)
+    p.setBrush(Qt.NoBrush)
+    p.setPen(QPen(QColor(kolor), 1.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+
+    def l(*a):
+        p.drawLine(QPointF(a[0], a[1]), QPointF(a[2], a[3]))
+    if rodz == "flaga":
+        l(3, 1.5, 3, 14.5), l(3, 2.5, 13, 2.5), l(13, 2.5, 10.8, 5.7), l(10.8, 5.7, 13, 9), l(13, 9, 3, 9)
+    elif rodz == "relative":
+        for yy, a in ((3, 11), (8, 14), (13, 9)):
+            l(2, yy, a, yy)
+    elif rodz == "podium":
+        p.drawRect(QRectF(1.5, 8, 4.2, 6.5)), p.drawRect(QRectF(5.8, 2.5, 4.4, 12)), p.drawRect(QRectF(10.3, 10, 4.2, 4.5))
+    elif rodz == "petla":
+        s = QPainterPath(QPointF(3, 12.5))
+        s.cubicTo(-1, 4, 5, 0, 8, 4.5)
+        s.cubicTo(10, 7.5, 12, 1.5, 14, 5)
+        s.cubicTo(17, 11, 9, 17, 3, 12.5)
+        p.drawPath(s)
+    elif rodz == "kropla":
+        s = QPainterPath(QPointF(8, 1.5))
+        s.cubicTo(11, 5.5, 13, 8, 13, 10)
+        s.cubicTo(13, 16, 3, 16, 3, 10)
+        s.cubicTo(3, 8, 5, 5.5, 8, 1.5)
+        p.drawPath(s)
+    elif rodz == "chmura":
+        s = QPainterPath(QPointF(4.2, 13))
+        s.cubicTo(-.6, 13, .4, 6.8, 4.4, 7.4)
+        s.cubicTo(5, 1.8, 12.2, 2, 12, 7.2)
+        s.cubicTo(16, 7.2, 15.8, 13, 12, 13)
+        s.closeSubpath()
+        p.drawPath(s)
+    elif rodz == "cel":
+        p.drawEllipse(QPointF(8, 8), 6.3, 6.3)
+        p.drawEllipse(QPointF(8, 8), 1.6, 1.6)
+        l(8, 0, 8, 3), l(8, 13, 8, 16), l(0, 8, 3, 8), l(13, 8, 16, 8)
+    elif rodz == "opona":
+        p.drawEllipse(QPointF(8, 8), 6.5, 6.5)
+        p.drawEllipse(QPointF(8, 8), 3, 3)
+    elif rodz == "oko":
+        s = QPainterPath(QPointF(1, 8))
+        s.cubicTo(4, 2.6, 12, 2.6, 15, 8)
+        s.cubicTo(12, 13.4, 4, 13.4, 1, 8)
+        p.drawPath(s)
+        p.drawEllipse(QPointF(8, 8), 2.3, 2.3)
+    elif rodz == "klucz":
+        s = QPainterPath(QPointF(2.2, 11.4))
+        s.lineTo(7, 6.6)
+        s.cubicTo(5.8, 3, 8.8, .6, 12, 1.8)
+        s.lineTo(9.8, 4)
+        s.lineTo(12, 6.2)
+        s.lineTo(14.2, 4)
+        s.cubicTo(15.4, 7.2, 13, 10.2, 9.4, 9)
+        s.lineTo(4.6, 13.8)
+        s.cubicTo(3, 15.4, .6, 13, 2.2, 11.4)
+        p.drawPath(s)
+    p.restore()
+
+
+SK = [1.0]  # skala całego głównego okna, dobrana do monitora
+
+
+def szer(w):
+    return w.width() / SK[0]
+
+
+def wys(w):
+    return w.height() / SK[0]
+
+
+def malarz(w):
+    """Rysowanie w zwykłych jednostkach; skala okna dolicza się sama."""
+    p = QPainter(w)
+    p.scale(SK[0], SK[0])
+    return p
+
+
+def styl_okna(k):
+    return re.sub(r"(\d+(?:\.\d+)?)px", lambda m: f"{max(1, round(float(m[1]) * k))}px",
+                  re.sub(r"border-radius:([\d.]+)px", lambda m: f"border-radius:{max(1, int(float(m[1]) * k))}pt", STYL)).replace("pt;", "px;").replace("pt }", "px }")
+
+
+def skaluj(korzen, k):
+    """Stałe rozmiary i odstępy wszystkich kontrolek razy k. Wartości wyjściowe zapamiętuje przy pierwszym razie."""
+    def uklad(l):
+        if l.property("mar0") is None:
+            m = l.contentsMargins()
+            l.setProperty("mar0", [m.left(), m.top(), m.right(), m.bottom()])
+            siatka = isinstance(l, QGridLayout)
+            l.setProperty("odst0", [l.horizontalSpacing(), l.verticalSpacing()] if siatka else [l.spacing()])
+            l.setProperty("prz0", [[x.sizeHint().width(), x.sizeHint().height()] if (x := l.itemAt(i).spacerItem()) else [0, 0] for i in range(l.count())])
+        l.setContentsMargins(*(round(x * k) for x in l.property("mar0")))
+        o = [round(x * k) if x > 0 else x for x in l.property("odst0")]
+        if len(o) == 2:
+            l.setHorizontalSpacing(o[0])
+            l.setVerticalSpacing(o[1])
+        else:
+            l.setSpacing(o[0])
+        prz = l.property("prz0")
+        for i in range(l.count()):
+            x = l.itemAt(i)
+            if x.layout():
+                uklad(x.layout())
+            elif x.spacerItem() and i < len(prz) and max(prz[i]) > 0:
+                a, b = prz[i]
+                pion = isinstance(l, QVBoxLayout)
+                x.spacerItem().changeSize(round(a * k), round(b * k), QSizePolicy.Minimum if pion else QSizePolicy.Fixed,
+                                          QSizePolicy.Fixed if pion else QSizePolicy.Minimum)
+        l.invalidate()
+    for w in [korzen] + korzen.findChildren(QWidget):
+        if w.isWindow():
+            continue
+        if w.property("roz0") is None:
+            a, b = w.minimumSize(), w.maximumSize()
+            w.setProperty("roz0", [a.width(), a.height(), b.width(), b.height()])
+        a, b, c, d = w.property("roz0")
+        if max(a, b) > 0 or min(c, d) < 16777215:
+            w.setMinimumSize(round(a * k), round(b * k))
+            w.setMaximumSize(*(x if x >= 16777215 else round(x * k) for x in (c, d)))
+        if hasattr(w, "sk"):
+            w.sk = k
+        if w.layout():
+            uklad(w.layout())
+
+
+class Zakladka(QPushButton):
+    """Jedna komórka paska. Myszą zajmuje się cały pasek, a przycisk zostaje dla czytników ekranu."""
+
+    def __init__(self, t, rodz):
+        super().__init__(t)
+        self.rodz, self.wl, self.nad = rodz, False, False
+        self.setFocusPolicy(Qt.NoFocus)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
+
+    def paintEvent(self, _):
+        p = malarz(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        w, h = szer(self), wys(self)
+        if self.wl:
+            g = QLinearGradient(0, 0, 0, h)
+            for x, a in ((0, 0), (1, 95)):
+                k = QColor(AKC)
+                k.setAlpha(a)
+                g.setColorAt(x, k)
+            p.fillRect(QRectF(0, 0, w, h), g)
+            pole(p, QRectF(0, h - 3, w, 3), AKC2, 1.5)
+        elif self.nad:
+            pole(p, QRectF(1, 1, w - 2, h - 4), PANEL2, 5)
+        znak(p, self.rodz, w / 2 - 8, 6, TXT if self.wl else SZARY)
+        pisz(p, 12 if w >= 52 else 11, self.wl, EXO)  # osiem zakładek też musi się zmieścić
+        tekst(p, QRectF(0, 24, w, 16), self.text(), TXT if self.wl or self.nad else SZARY, 2)
+
+
+class PasekZakladek(QWidget):
+    """Reaguje na samo wciśnięcie, na całej wysokości i także w przerwach między zakładkami. Kółko też przełącza."""
+
+    def __init__(self, wybierz, obroc):
+        super().__init__()
+        self.wybierz, self.obroc, self.lista = wybierz, obroc, []
+        self.setFixedHeight(44)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setMouseTracking(True)
+        h = QHBoxLayout(self)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(2)
+
+    def dodaj(self, t, rodz, nr):
+        b = Zakladka(t, rodz)
+        b.clicked.connect(lambda: self.wybierz(nr))
+        self.lista.append((b, nr))
+        self.layout().addWidget(b)
+
+    def najblizsza(self, x):
+        w = [(abs(b.geometry().center().x() - x), n) for n, (b, _) in enumerate(self.lista) if b.isVisible()]
+        return self.lista[min(w)[1]] if w else None
+
+    def mousePressEvent(self, e):
+        z = self.najblizsza(e.position().x())
+        if e.button() == Qt.LeftButton and z:
+            self.wybierz(z[1])
+
+    def mouseReleaseEvent(self, e):
+        pass
+
+    def wheelEvent(self, e):
+        d = e.angleDelta().y() or -e.angleDelta().x()
+        if d:
+            self.obroc(-1 if d > 0 else 1)
+
+    def podswietl(self, z):
+        for b, _ in self.lista:
+            if b.nad != (b is z):
+                b.nad = b is z
+                b.update()
+
+    def mouseMoveEvent(self, e):
+        z = self.najblizsza(e.position().x())
+        self.podswietl(z and z[0])
+
+    def leaveEvent(self, _):
+        self.podswietl(None)
+
+    def paintEvent(self, _):
+        p = malarz(self)
+        p.fillRect(QRectF(0, wys(self) - 1, szer(self), 1), QColor(PANEL2))
+
+
+class Ikonka(QPushButton):
+    """Mała ikonka rysowana liniami, ostra przy każdym skalowaniu ekranu."""
+
+    def __init__(self, rodzaj, podp, fn):
+        super().__init__()
+        self.rodzaj, self.postep = rodzaj, None
+        self.setFixedSize(26, 26)
+        self.setToolTip(podp)
+        self.setAccessibleName(podp)
+        self.setFocusPolicy(Qt.NoFocus)
+        self.setCursor(Qt.PointingHandCursor)
+        if rodzaj == "zamknij":
+            self.clicked.connect(lambda: fn())
+        else:
+            na_nacisk(self, fn)
+
+    def paintEvent(self, _):
+        p = malarz(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        if self.underMouse():
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(PANEL2))
+            p.drawRoundedRect(QRectF(0, 0, 26, 26), 7, 7)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(TXT if self.underMouse() else SZARY), 1.6, Qt.SolidLine, Qt.RoundCap))
+
+        def l(*a):
+            p.drawLine(QPointF(a[0], a[1]), QPointF(a[2], a[3]))
+        if self.rodzaj == "akt":  # nowa wersja: zielone kółko ze strzałką, a podczas pobierania obrączka postępu
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(PANEL2 if self.postep is not None else mieszaj(ZIEL, "#ffffff", .25) if self.underMouse() else ZIEL))
+            p.drawEllipse(QPointF(13, 13), 9, 9)
+            if self.postep is not None:
+                p.setBrush(Qt.NoBrush)
+                p.setPen(QPen(QColor(ZIEL), 2.4, Qt.SolidLine, Qt.RoundCap))
+                p.drawArc(QRectF(4, 4, 18, 18), 90 * 16, -round(max(.03, self.postep) * 360 * 16))
+            p.setPen(QPen(QColor(TXT if self.postep is not None else "#101014"), 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            l(13, 8.5, 13, 16), l(9.7, 13.2, 13, 16.5), l(13, 16.5, 16.3, 13.2)
+        elif self.rodzaj == "zamknij":
+            l(9, 9, 17, 17), l(17, 9, 9, 17)
+        elif self.rodzaj == "min":
+            l(8, 14, 18, 14)
+        elif self.rodzaj == "wstecz":
+            l(15, 8, 10, 13), l(10, 13, 15, 18)
+        elif self.rodzaj == "lista":
+            for y in (9, 13, 17):
+                l(8, y, 8.1, y), l(11.5, y, 18, y)
+        elif self.rodzaj == "gora":
+            l(9, 15, 13, 11), l(13, 11, 17, 15)
+        elif self.rodzaj == "dol":
+            l(9, 11, 13, 15), l(13, 15, 17, 11)
+        elif self.rodzaj == "okno":
+            p.drawRoundedRect(QRectF(7.5, 10.5, 8, 8), 1.5, 1.5)
+            l(12, 7.5, 18.5, 7.5), l(18.5, 7.5, 18.5, 14)
+        else:  # suwaki = ustawienia
+            for y, x in ((9.5, 15), (16.5, 11)):
+                l(8, y, 18, y)
+                p.setBrush(QColor(TLO))
+                p.drawEllipse(QPointF(x, y), 2.2, 2.2)
+
+
+class Pasek(QWidget):
+    """Paliwo na tle dystansu: wypełnienie = na ile starczy, kreski = kolejne postoje."""
+
+    def __init__(self):
+        super().__init__()
+        self.setFixedHeight(10)
+        self.starczy = self.cel = self.bak = 0
+
+    def ustaw(self, starczy, cel, bak):
+        self.starczy, self.cel, self.bak = starczy, cel, bak
+        self.update()
+
+    def paintEvent(self, _):
+        p = malarz(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        s = QPainterPath()
+        s.addRoundedRect(QRectF(0, 0, szer(self), 10), 4, 4)
+        p.fillPath(s, QColor(PANEL2))
+        if not self.starczy or not self.cel:
+            return
+        p.setClipPath(s)
+        u = min(1, self.starczy / self.cel)
+        k = ZIEL if u >= 1 else CZERW if self.starczy < 1.5 else ZOLTY if self.starczy < 3.5 else ZIEL
+        p.fillRect(QRectF(0, 0, szer(self) * u, 10), QColor(k))
+        x = self.starczy
+        while self.bak > 1 and x < self.cel:
+            p.fillRect(QRectF(szer(self) * x / self.cel - 1, 0, 2, 10), QColor(TLO))
+            x += self.bak
+
+
+class Suwak(QSlider):
+    def wheelEvent(self, e):
+        e.ignore()  # przewijanie strony ustawień nie może przestawić wartości
+
+
+class Lista(QComboBox):
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        p = malarz(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QPen(QColor(SZARY), 1.6, Qt.SolidLine, Qt.RoundCap))
+        x, y = szer(self) - 17, wys(self) / 2
+        p.drawLine(QPointF(x - 4, y - 2), QPointF(x, y + 2))
+        p.drawLine(QPointF(x, y + 2), QPointF(x + 4, y - 2))
+
+    def wheelEvent(self, e):
+        e.ignore()  # przewijanie strony nie może zmienić mikrofonu
+
+
+class Fala(QWidget):
+    """Poziom mikrofonu jako słupki."""
+
+    def __init__(self, n=5, szer=34):
+        super().__init__()
+        self.h = [0.0] * n
+        self.setFixedSize(szer, 26)
+        self.kolor = SZARY
+
+    def dodaj(self, v):
+        # Pierwiastek, bo mowa zwykle zajmuje dolną część skali
+        nowe = self.h[1:] + [min(1.0, v ** 0.5 * 1.3)]
+        if nowe != self.h:  # cisza: nic się nie zmienia, więc nie ma czego malować
+            self.h = nowe
+            if self.isVisible():
+                self.update()
+
+    def paintEvent(self, _):
+        p = malarz(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(self.kolor))
+        k = szer(self) / len(self.h)
+        for i, v in enumerate(self.h):
+            h = 4 + v * 20
+            p.drawRoundedRect(QRectF(i * k + k / 2 - 2, 13 - h / 2, 4, h), 2, 2)
+
+
+class Przelacznik(QCheckBox):
+    def __init__(self, t, stan, fn):
+        super().__init__(t)
+        self.setChecked(stan)
+        self.setFixedHeight(28)
+        self.setFocusPolicy(Qt.NoFocus)
+        self.setCursor(Qt.PointingHandCursor)
+        self.toggled.connect(fn)
+
+    def hitButton(self, p):
+        return self.rect().contains(p)
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            self.toggle()  # od razu, bez czekania na puszczenie
+
+    def mouseReleaseEvent(self, _):
+        pass
+
+    def paintEvent(self, _):
+        p = malarz(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setOpacity(1 if self.isEnabled() else .4)
+        w = self.isChecked()
+        x = szer(self) - 34
+        pisz(p, 13)
+        p.setPen(QColor(TXT))
+        p.drawText(QRectF(0, 0, x - 6, wys(self)), Qt.AlignVCenter, self.text())
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(AKC if w else "#4d4d55"))
+        p.drawRoundedRect(QRectF(x, 5, 34, 18), 9, 9)
+        p.setBrush(QColor("#ffffff"))
+        p.drawEllipse(QPointF(x + (25 if w else 9), 14), 6, 6)
+
+
+class Deska(QWidget):
+    """Górna część strony głównej: sesja i flaga, pozycja, sąsiedzi, czasy okrążeń."""
+    BANER, SAS, CZASY = 42, 80, 52
+
+    def __init__(self):
+        super().__init__()
+        self.stan, self.ok = {}, False
+        self.setFixedHeight(self.BANER + self.SAS + self.CZASY + 16)
+
+    def ustaw(self, stan, ok):
+        self.stan, self.ok = stan, ok
+        self.update()
+
+    def paintEvent(self, _):
+        p = malarz(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        w, kara, pit = szer(self), self.stan.get("kara") if self.ok else None, self.stan.get("pit") if self.ok else None
+        if kara and not pit:  # kara zajmuje też miejsce czasów okrążeń, więc karta nie zmienia wysokości
+            h = self.BANER + self.CZASY + 8
+            panele.maluj_kare(p, w, h, kara)
+            p.translate(0, h + 8)
+            self.pozycja(p, w)
+            return
+        if kara:
+            panele.maluj_kare(p, w, self.BANER, kara)
+        else:
+            self.baner(p, w)
+        p.translate(0, self.BANER + 8)
+        if pit:
+            panele.maluj_pit(p, w, self.stan, self.SAS + self.CZASY + 8)
+            return
+        self.pozycja(p, w)
+        p.translate(0, self.SAS + 8)
+        self.czasy(p, w)
+
+    def baner(self, p, w):
+        s, r = self.stan, QRectF(0, 0, w, self.BANER)
+        typ, zost = s.get("sesja") or ((s.get("naglowek") or ("", ""))[0].split(" · ") + ["", ""])[:2]
+        fl = s.get("flaga") or ""
+        if not self.ok:
+            pole(p, r, PANEL, 7, PANEL2)
+            pisz(p, 14, False, POLG)
+            tekst(p, r, panele.CZEKAM, SZARY, 2)
+            return
+        # Zielona flaga ma znaczenie w wyścigu; w treningu bez innej flagi pasek zostaje spokojny
+        tlo, nap, t = FLAGI.get(fl, ("", "", "")) if fl != "zielona" or typ == 'Race' else ("", "", "")
+        pole(p, r, tlo or PANEL, 7, None if tlo else PANEL2)
+        if fl == "szachownica":
+            for n in range(6):
+                for k in range(3):
+                    if (n + k) % 2 == 0:
+                        for x in (8 + 7 * n, w - 50 + 7 * n):
+                            p.fillRect(QRectF(x, 10.5 + 7 * k, 7, 7), QColor("#1a1a1f"))
+        nap = nap or TXT
+        tyt = (t or typ or 'Session').upper()
+        pisz(p, 16, True, EXO)
+        sz = p.fontMetrics().horizontalAdvance(tyt)
+        znak(p, "flaga", w / 2 - sz / 2 - 24, 4, nap)
+        tekst(p, QRectF(0, 3, w, 20), tyt, nap, 2)
+        pisz(p, 12, False, MONO)
+        czas = zost if not zost or zost[:1].isalpha() else f'{zost} remaining'
+        tekst(p, QRectF(0, 22, w, 17), f"{typ} · {czas}" if t and typ else czas, nap, 2)
+
+    def pozycja(self, p, w):
+        s, h = self.stan, self.SAS
+        pole(p, QRectF(0, 0, 92, h), PANEL, 7, PANEL2)
+        poz = s.get("pozycja") if self.ok else 0
+        pisz(p, 40, True, EXO)
+        tekst(p, QRectF(4, 6, 84, 46), f"P{poz}" if poz else "–", TXT, 2)
+        pisz(p, 11)
+        tekst(p, QRectF(4, 55, 84, 16), 'Position', SZARY, 2)
+        x0, sz = 100, w - 100
+        pole(p, QRectF(x0, 0, sz, h), PANEL, 7, PANEL2)
+        p.setPen(QPen(QColor(PANEL2), 1))
+        p.drawLine(QPointF(x0 + 10, h / 2), QPointF(x0 + sz - 10, h / 2))
+        for n, k in enumerate(("przod", "tyl")):
+            a, b, c = (s.get(k) if self.ok else None) or ("–", "", "")
+            y, t = n * h / 2 + 3, s.get(k + "_trend") or 0
+            trojkat(p, x0 + 16, y + 10, n == 0, SZARY, 5)
+            pisz(p, 14, False, POLG)
+            tekst(p, QRectF(x0 + 30, y, sz - 120, 19), a, TXT)
+            pisz(p, 11)
+            tekst(p, QRectF(x0 + 30, y + 17, sz - 42, 16), c, SZARY)
+            kol = ZIEL if t > 0 else CZERW if t < 0 else TXT
+            pisz(p, 15, True, MONO)
+            tekst(p, QRectF(x0 + sz - 96, y, 70 if t else 86, 20), b, kol, 1)
+            if t:
+                # Strzałka mówi, czy luka rośnie czy maleje; kolor, czy to dobrze
+                trojkat(p, x0 + sz - 16, y + 10, (t > 0) == (n == 1), kol, 5)
+
+    def czasy(self, p, w):
+        s, sz = self.stan if self.ok else {}, (w - 16) / 3
+        d = s.get("delta")
+        for n, (podp, v, kol) in enumerate((
+                ('Last', panele.czas_tys(s["ost_okr"]) if s.get("ost_okr") else "–:––.–––", KOL_CZASU.get(s.get("ost_kolor"), TXT)),
+                ('Best', panele.czas_tys(s["naj_okr"]) if s.get("naj_okr") else "–:––.–––",
+                 KOL_CZASU.get(s.get("naj_kolor"), ZIEL if s.get("naj_okr") else TXT)),
+                ("Delta", "–" if d is None else f"{d:+.2f}".replace("-", "−"),
+                 TXT if d is None or abs(d) < .005 else ZIEL if d < 0 else CZERW))):
+            r = QRectF(n * (sz + 8), 0, sz, self.CZASY)
+            pole(p, r, PANEL, 7, PANEL2)
+            pisz(p, 17, True, MONO)
+            tekst(p, r.adjusted(4, 6, -4, -20), v, kol, 2)
+            pisz(p, 11)
+            tekst(p, r.adjusted(4, 30, -4, -4), podp, SZARY, 2)
+
+
+class Kolo(QPushButton):
+    """Opona w polu 2 na 2. Żółta obwódka i znaczek: będzie wymieniona."""
+
+    def __init__(self, t):
+        super().__init__(t)
+        self.wl = False
+        self.setFixedSize(46, 40)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.NoFocus)
+
+    def paintEvent(self, _):
+        p = malarz(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QPen(QColor(ZOLTY if self.wl else "#62626a"), 2 if self.wl else 1.2))
+        p.setBrush(QColor(ZOLTE_TLO if self.wl else "#4a4a52" if self.underMouse() else PANEL2))
+        p.drawRoundedRect(QRectF(1.5, 1.5, 43, 37), 8, 8)
+        pisz(p, 12, True, EXO)
+        tekst(p, QRectF(0, 3, 46, 18), self.text(), ZOLTY if self.wl else SZARY, 2)
+        k = QRectF(17.5, 22, 11, 11)
+        p.setPen(QPen(QColor(AKC2 if self.wl else "#7d7d86"), 1.2))
+        p.setBrush(QColor(AKC) if self.wl else Qt.NoBrush)
+        p.drawRoundedRect(k, 2.5, 2.5)
+        if self.wl:
+            p.setPen(QPen(QColor("#ffffff"), 1.7, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.drawLine(QPointF(20, 27.5), QPointF(22.3, 29.8))
+            p.drawLine(QPointF(22.3, 29.8), QPointF(26, 25))
+
+
+class Okno(QWidget):
+    s_tekst, s_mowi, s_model, s_glos = Signal(str), Signal(str), Signal(str, float), Signal(bool)
+    s_ai, s_akt, s_akt_gotowa = Signal(str), Signal(), Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.pozycje = panele.Panel.POZYCJE = kontrola.Pozycje()
+        self.pozycje.s_klatka.connect(self.klatka_map, Qt.QueuedConnection)
+        self.ust = {"ptt": None, "mikrofon": "", "wyjscie": "", "glos": "nowe6", "dokladny": True,
+                    "ai": "", "ai_klucz": "", "ai_ollama": "",
+                    "akt": True, "ciagle": False, "spotter": True, "auto": True, "rozmowa": 2,
+                    "auto_paliwo": False, "zapas": 1.0, "tempo": 1, "glosnosc": 100,
+                    "na_wierzchu": False, "krycie": 100, "apka_skala": 100, "poznany": False, "poz_okna": None, "overlay": False, "bindy": {}, "bez_glownego": False, "tylko_tor": False, "panele": {}, **trener.DOM, **info.DOM}
+        try:
+            with open(PLIK, encoding="utf-8") as f:
+                d = json.load(f)
+            if "sp_v" not in d:  # nowy spotter jak w iRacing: zaczyna od pełnego zestawu, potem zostaje to, co wybierzesz
+                for k in ("sp_jedno", "sp_nadal", "sp_slowa"):
+                    d.pop(k, None)
+            self.ust.update(d)
+            if "rozmowa" not in d and not d.get("auto", True):  # dawny wyłącznik zostawiał tylko boks i kary
+                self.ust["rozmowa"] = 1
+        except (OSError, ValueError):
+            pass
+        if not self.ust["rad_v"]:  # nowy wygląd pasków jest krótszy i grubszy; własny rozmiar zostaje
+            self.ust["rad_v"] = 1
+            if (self.ust["rad_wys"], self.ust["rad_szer"]) == (34, 12):
+                self.ust.update(rad_wys=20, rad_szer=26)
+        z_ = self.ust["zapas"]  # kroki co 0,2 okrążenia; dawna wartość idzie w górę, nigdy w dół
+        self.ust["zapas"] = min(5, max(0, math.ceil(z_ * 5 - 1e-6))) / 5 if isinstance(z_, (int, float)) else 1.0
+        self.ust["auto"] = True  # zastąpiła go rozmowność
+        self.ust["rozmowa"] = self.ust["rozmowa"] if self.ust["rozmowa"] in ROZMOWA else 2
+        self.ust["panele"] = panele.uzupelnij(self.ust["panele"])
+        if self.ust["ai"] not in ("", "claude", "groq", "ollama"):  # dawny przełącznik wł./wył.
+            self.ust["ai"] = "groq" if self.ust["ai"] and self.ust["ai_klucz"] else ""
+        if self.ust["glos"] not in glos.GLOSY:  # ustawienia ze starszej wersji
+            self.ust["glos"] = "nowe6"
+        if self.ust["sp_glos"] and self.ust["sp_glos"] not in glos.GLOSY:
+            self.ust["sp_glos"] = "nowe8"
+        self.tr_byl, self.prz_panel = self.ust["trener"], []
+        # Sesja: czy gra podaje dane. ustawiam: okienka pokazane poza sesją, żeby je poukładać
+        self.sesja, self.ost_dane, self.ustawiam, self.ost_stan = False, -1e9, False, None
+        self.b_ustaw, self.s_skala, self.ruszyl, self.ukl_od = [], None, False, None
+        self.podzakl = {}  # panel -> ostatnio otwarta grupa ustawień
+        self.setWindowTitle('iRacing Engineer')
+        self.setWindowIcon(QIcon(os.path.join(TU, "ikona.png")))
+        self.ust["overlay"] = False  # po uruchomieniu okno zawsze da się kliknąć
+        self.flagi()
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setWindowOpacity(self.ust["krycie"] / 100)
+        self.model, self.glos_pl, self.chwyt, self.przypis = ("wczytuje", 0.0), None, None, None
+        self.ruszyl, self.sam, self.t_ruch, self.sledz, self.dosuniete = False, True, 0.0, 0.0, None
+        self.cel, self.prob = None, 0
+        self.przyp_co, self.wcis, self.blok = "ptt", set(), True
+        self.silnik, self.probuje, self.mik_ok, self.wskazowka = None, False, True, 0
+        self.lista_mik, self.lista_wyj, self.listy = glos.mikrofony(), glos.glosniki(), []
+
+        z = QVBoxLayout(self)
+        # W overlay okno ma stały rozmiar, a widać tylko kartę o wysokości self.wys. Reszta jest przezroczysta
+        # i przepuszcza kliknięcia, więc zmiana strony nie rusza oknem systemowym.
+        self.wys, self.szer, self.x_uz, self.y_uz = H0, W0, None, 0
+        self.panel, self.okno, self.wybrany = {}, {}, PANELE[0]
+        z.setSpacing(8)
+        g = QHBoxLayout()
+        g.setSpacing(2)
+        self.wstecz = Ikonka("wstecz", 'Back', self.powrot)
+        self.tytul_l, self.kropka, self.stan_l = etyk("", "naglowek"), etyk("●"), etyk('Waiting for iRacing', "szary")
+        g.addWidget(self.wstecz)
+        g.addWidget(self.tytul_l)
+        g.addSpacing(8)
+        g.addWidget(self.kropka)
+        g.addSpacing(3)
+        g.addWidget(self.stan_l, 1)
+        self.b_akt = Ikonka("akt", 'New version', self.wgraj_akt)
+        self.b_akt.hide()
+        g.addWidget(self.b_akt)
+        self.ik = [Ikonka("okno", 'Separate overlay', self.przelacz_okienko), Ikonka("lista", 'Commands', lambda: self.strona(1)),
+                   Ikonka("ustaw", 'Settings', self.otworz_ustawienia)]
+        self.ik2 = [Ikonka("min", 'Minimize', self.showMinimized), Ikonka("zamknij", 'Close', self.close)]
+        for i in self.ik + self.ik2:
+            g.addWidget(i)
+        z.addLayout(g)
+        self.pasek_z = PasekZakladek(self.wybrano, self.zakladka)
+        for i, t, k in [(0, 'Race', 0)] + [(STR_PANEL + k, t, n) for k, (n, t) in enumerate(panele.NAZWY.items())]:
+            self.pasek_z.dodaj(t, IKONY_Z[k], i)
+        self.zak = self.pasek_z.lista
+        z.addWidget(self.pasek_z)
+        self.st = QStackedWidget()
+        # Bez tego najwyższa strona rozpychałaby pozostałe
+        self.st.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+        z.addWidget(self.st)
+        for s in (self.buduj_glowna(), self.buduj_komendy(), self.buduj_ustawienia(), self.buduj_start(),
+                  *(self.buduj_panel(n) for n in PANELE)):
+            self.st.addWidget(s)
+        self.skala_do_monitora(True)
+        self.akt_powiad = False
+        self.s_akt.connect(self.stan_akt)
+        self.s_akt_gotowa.connect(self.po_aktualizacji)
+
+        self.s_tekst.connect(self.uslyszane)
+        self.s_mowi.connect(self.odpowiedz)
+        self.s_model.connect(self.stan_modelu)
+        self.s_glos.connect(self.stan_glosu)
+        self.s_ai.connect(self.stan_ai)
+        self.mowa = glos.Mowa(self.s_glos.emit, self.ust)
+        self.sluch = glos.Sluch(self.s_tekst.emit, self.s_model.emit, self.ust)
+        self.czas_odp = QTimer(self, singleShot=True, timeout=self.podpowiedz)
+        self.radar = radar.Radar(self.ust)
+        self.nowy_silnik(False)
+        self.mik_ok = self.sluch.otworz_mikrofon()
+        self.mowa.start()
+        self.sluch.start()
+        self.strona(0 if self.ust["poznany"] else 3)
+        self.podpowiedz()
+        self.na_miejsce()
+        self.t1, self.t2 = QTimer(self, timeout=self.co20), QTimer(self, timeout=self.co300)
+        self.t1.start(33)
+        self.t2.start(200)
+        self.okienka()
+        self.zasobnik()
+        self.akt = aktualizacja.Aktualizacja(self.s_akt.emit, self.akt_wolno)
+        self.stan_akt()
+        QTimer.singleShot(8000, aktualizacja.dziala)
+        self.t_akt = QTimer(self, timeout=self.akt.pilnuj)
+        self.t_akt.start(60000)
+        QTimer.singleShot(3000, self.akt.pilnuj)
+        self.radar.uloz()
+        a = QGuiApplication.instance()
+        self.t_ekrany = QTimer(self, singleShot=True, interval=1500, timeout=self.rozstaw)
+        for sy in (a.screenAdded, a.screenRemoved, a.primaryScreenChanged):  # monitor zniknął albo wrócił
+            sy.connect(lambda *_: self.t_ekrany.start())
+        self.bicie = time.monotonic()
+        przycisk.ODCZYT.start()
+        threading.Thread(target=self.straznik, args=(threading.get_ident(),), daemon=True).start()
+
+    # --- aktualizacje ---------------------------------------------------------
+    def akt_wolno(self):
+        return self.ust["akt"] and not (self.silnik and self.silnik.stan.get("na_torze"))
+
+    def stan_akt(self):
+        a = self.akt
+        w = (a.spis or {}).get("wersja", "")
+        jest = a.stan in ("jest", "pobiera", "gotowa", "instalator") or a.stan == "blad" and bool(a.spis)
+        self.b_akt.setVisible(jest)
+        self.b_akt.postep = a.postep if a.stan == "pobiera" else 1.0 if a.stan == "gotowa" else None
+        self.b_akt.setToolTip(f'Downloading {w}: {a.postep * 100:.0f}%' if a.stan == "pobiera" else "That didn't work. Click to try again" if a.stan == "blad" else
+                              f'New version {w}. Click to ' + ('download the installer' if a.stan == "instalator" else 'update and restart')
+                              + "".join("\n• " + str(x) for x in aktualizacja.opis(a.spis)[:12]))
+        self.b_akt.update()
+        self.l_akt.setText(f'You have version {aktualizacja.WERSJA}. ' + {
+            "szuka": 'Checking…', 'none': "That's the latest.", "jest": f'{w} is available.', "pobiera": f'Downloading {w}: {a.postep * 100:.0f}%',
+            "gotowa": 'Starting the new version…', "instalator": f'Version {w} needs a new installer.',
+            "blad": "That didn't work. Check your internet connection and try again."}.get(a.stan, "" if aktualizacja.kanal() else "Updates aren't set up yet."))
+        self.l_nowe.setText("\n".join("• " + str(x) for x in aktualizacja.opis(a.spis)[:12]) if jest else "")
+        self.l_nowe.setVisible(jest)
+        self.b_inst.setVisible(jest and a.stan not in ("pobiera", "gotowa"))
+        self.b_inst.setText('Download the installer' if a.stan == "instalator" else 'Update and restart')
+        self.b_spr.setVisible(bool(aktualizacja.kanal()) and not jest)
+        if a.stan in ("jest", "instalator") and not self.akt_powiad:
+            self.akt_powiad = True
+            self.tacka.showMessage('iRacing Engineer', f'Version {w} is available. Click the green icon in the app to install it.', self.windowIcon(), 10000)
+
+    def wgraj_akt(self):
+        if self.akt.stan == "instalator":
+            u = str(self.akt.spis.get("instalator") or "")
+            if u.startswith("https://"):
+                QDesktopServices.openUrl(QUrl(u))
+            return
+        if self.silnik and self.silnik.stan.get("na_torze"):
+            t = 'Get out of the car first, the app is going to restart.'
+            self.l_akt.setText(t)
+            QToolTip.showText(self.b_akt.mapToGlobal(self.b_akt.rect().bottomLeft()), t, self.b_akt)
+            return
+        self.akt.zainstaluj(self.s_akt_gotowa.emit)
+
+    def zmien_jezyk(self, j):
+        if j == JEZYK:
+            return
+        if self.silnik and self.silnik.stan.get("na_torze"):
+            self.c_jez.setCurrentIndex(self.c_jez.findData(JEZYK))
+            QToolTip.showText(self.c_jez.mapToGlobal(self.c_jez.rect().bottomLeft()), 'Get out of the car first, the app is going to restart.', self.c_jez)
+            return
+        jezyk.zapisz(j)
+        self.od_nowa()
+
+    def po_aktualizacji(self):
+        """Nowa wersja gotowa. Program uruchamia się od nowa dopiero, gdy nie siedzisz w aucie."""
+        if self.silnik and self.silnik.stan.get("na_torze"):
+            QTimer.singleShot(5000, self.po_aktualizacji)
+            return
+        self.od_nowa()
+
+    def od_nowa(self):
+        self.zapisz()
+        aktualizacja.uruchom_ponownie()
+        ai.CLAUDE.stop()
+        self.tacka.hide()
+        os._exit(0)
+
+    # --- okno ---------------------------------------------------------------
+    def ekran(self, x, y):
+        """Monitor, na którym leży lewy górny róg okna."""
+        return next((e for e in QGuiApplication.screens() if e.availableGeometry().contains(int(x) + 40, int(y) + 20)), None)
+
+    def na_miejsce(self):
+        self.dosuniete = None
+        p = self.ust["poz_okna"]
+        if p and self.ekran(*p):
+            self.x_uz, self.y_uz = p
+        else:
+            e = QGuiApplication.primaryScreen().availableGeometry()
+            self.x_uz, self.y_uz = e.right() - self.szer - 30, e.top() + 60
+        self.skala_do_monitora()
+        self.dosun()
+
+    def dosun(self):
+        """Zapisane miejsce, ale tak, żeby całe okno mieściło się na swoim monitorze."""
+        x, y, e = self.x_uz, self.y_uz, self.ekran(self.x_uz, self.y_uz)
+        if e:
+            e = e.availableGeometry()
+            x = max(e.left(), min(x, e.right() - self.szer - 4))
+            y = max(e.top(), min(y, e.bottom() - self.wys - 4))
+        # Powiększenie ekranu zaokrągla położenie, więc do tego samego miejsca dosuwamy tylko raz
+        if max(abs(x - self.x()), abs(y - self.y())) > 1 and self.dosuniete != (x, y):
+            self.dosuniete = x, y
+            self.move(x, y)
+
+    def skala_do_monitora(self, od_razu=False):
+        """Wielkość programu zależy od rozdzielczości monitora, na którym stoi okno, i od suwaka w ustawieniach."""
+        p = self.ust["poz_okna"] if self.x_uz is None else (self.x_uz, self.y_uz)
+        e = (p and self.ekran(*p) or QGuiApplication.primaryScreen()).availableGeometry()
+        k = min(e.width() * .52 / W0, e.height() * .62 / H0) * self.ust["apka_skala"] / 100
+        k = round(max(.6, min(k, 3, e.width() * .97 / W0, e.height() * .97 / H0)) * 20) / 20
+        if k == SK[0] and not od_razu:
+            return
+        SK[0] = k
+        QApplication.instance().setStyleSheet(styl_okna(k))
+        skaluj(self, k)
+        self.szer = 0  # dopasuj ma ustawić wszystko od nowa
+        self.dopasuj()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        panele.karta(p, self.szer, self.wys)
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            self.chwyt, self.ruszyl = (e.globalPosition(), self.pos()), False
+            if time.monotonic() < self.sledz:  # chwilę po przeniesieniu: gdzie naprawdę trafiają kliknięcia
+                print(f"klik obok przycisków: {e.position().x():.0f},{e.position().y():.0f}", flush=True)
+
+    def mouseMoveEvent(self, e):
+        if not e.buttons() & Qt.LeftButton:
+            self.pusc()
+        elif self.chwyt is not None and not self.ruszyl and panele.daleko(e.globalPosition(), self.chwyt[0]):
+            self.ruszyl, self.t_ruch = True, time.monotonic()
+            # Przesuwa Windows, a nie program: płynnie i bez skoków między monitorami o różnym powiększeniu
+            self.sam = not (przycisk.WIN and self.windowHandle() and self.windowHandle().startSystemMove())
+        if self.chwyt is not None and self.ruszyl and self.sam:
+            self.move(self.chwyt[1] + (e.globalPosition() - self.chwyt[0]).toPoint())
+
+    def mouseReleaseEvent(self, _):
+        self.pusc()
+
+    def pusc(self):
+        """Koniec przesuwania okna, także gdy gra połknęła puszczenie przycisku myszy."""
+        if self.chwyt is not None:
+            self.chwyt = None
+            if self.ruszyl:  # tylko to miejsce, które wybrał użytkownik, nigdy przesunięte przez Windows
+                self.x_uz, self.y_uz, self.dosuniete = self.x(), self.y(), None
+                self.ust["poz_okna"] = [self.x(), self.y()]
+                self.zapisz()
+                QTimer.singleShot(0, self.po_ruchu)
+
+    def po_ruchu(self):
+        """Nowy monitor może mieć inne powiększenie. Rozmiar okna musi się wtedy zgadzać co do piksela, bo inaczej kliknięcia trafiają obok."""
+        if self.chwyt is not None:
+            return
+        g = QWidget.mouseGrabber()
+        if g:
+            g.releaseMouse()
+        t = time.monotonic()
+        self.skala_do_monitora()
+        r = self.rozmiar_windows()
+        dpr = self.devicePixelRatioF()
+        zle = bool(r) and max(abs(r[2] - self.width() * dpr), abs(r[3] - self.height() * dpr)) > 3
+        self.prob = 0
+        if zle:
+            self.wymus_rozmiar()
+        self.update()
+        self.sledz = time.monotonic() + 30
+        e = self.screen().geometry()
+        print(f"okno przeniesione w {t - self.t_ruch:.1f} s na {self.x()},{self.y()} {self.width()}x{self.height()} skala {SK[0]} dpr {dpr:g}, ekran {e.x()},{e.y()} {e.width()}x{e.height()}, windows {r}"
+              f"{' POPRAWIONE ' + str(self.rozmiar_windows()) if zle else ''}, układ {time.monotonic() - t:.2f} s", flush=True)
+
+    def rozmiar_windows(self):
+        """(x, y, szerokość, wysokość) okna w pikselach według Windows albo None."""
+        if not przycisk.WIN:
+            return None
+        import ctypes
+        from ctypes import wintypes
+        r = wintypes.RECT()
+        ctypes.windll.user32.GetWindowRect(ctypes.c_void_p(int(self.winId())), ctypes.byref(r))
+        return r.left, r.top, r.right - r.left, r.bottom - r.top
+
+    def wybrano(self, i):
+        """Kliknięta zakładka."""
+        self.pusc()
+        if time.monotonic() < self.sledz:
+            print("zakladka po przeniesieniu:", i, flush=True)
+        self.strona(i)
+        if self.st.currentIndex() != i:
+            print("zakladka: wcisnieta", i, "a widac", self.st.currentIndex(), flush=True)
+
+    def straznik(self, okno):
+        """Gdy okno przestaje odpowiadać, zapisuje w dzienniku, co je zatrzymało."""
+        ostatni = -1e9
+        while True:
+            time.sleep(.2)
+            b = self.bicie
+            if time.monotonic() - b < .7:
+                continue
+            if time.monotonic() - ostatni > 10:
+                ostatni = time.monotonic()
+                r = sys._current_frames().get(okno)
+                print("okno stoi, ostatnio w:\n" + "".join(traceback.format_stack(r)[-8:] if r else []), flush=True)
+            while self.bicie == b:
+                time.sleep(.1)
+            print(f"okno stalo {self.bicie - b:.1f} s", flush=True)
+
+    # --- overlay i przyciski ---------------------------------------------------
+    def flagi(self):
+        o = self.ust["overlay"]
+        f = Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinimizeButtonHint
+        if o or self.ust["na_wierzchu"]:
+            f |= Qt.WindowStaysOnTopHint
+        if o:  # nie zabiera fokusu grze, a kliknięcia trafiają do tego, co jest pod spodem
+            f |= Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput
+        self.setAttribute(Qt.WA_ShowWithoutActivating, o)
+        self.setWindowFlags(f)
+
+    def overlay(self, tak, sam=False):
+        """sam: przełącza program na początku albo na końcu sesji, a nie użytkownik."""
+        if not self.ust["poznany"]:
+            return
+        self.pusc()
+        self.ust["overlay"] = tak
+        if not sam:
+            self.ust["over_byl"] = tak  # włączony wraca w następnej sesji
+            if tak:
+                self.ustawiaj(False)
+        self.zapisz()
+        self.flagi()
+        if sam:
+            self.setAttribute(Qt.WA_ShowWithoutActivating, True)
+        self.na_miejsce()
+        i = self.st.currentIndex()
+        self.strona(i if i in self.zakladki() else 0)
+        self.show()
+        self.okienka()
+        self.wskazowka = time.monotonic() + 10 if tak else 0
+        self.zas_menu()
+
+    def zakladka(self, krok):
+        i = self.st.currentIndex()
+        if i == 3:
+            return
+        z = self.zakladki()
+        n = z.index(i) + krok if i in z else 0
+        self.strona(z[n % len(z)])
+
+    def powrot(self):
+        self.strona(STR_PANEL + PANELE.index(self.wybrany) if self.st.currentIndex() == STR_UST
+                    and self.ust["panele"][self.wybrany]["zakladka"] else 0)
+
+    def otworz_ustawienia(self):
+        """Na zakładce panelu zębatka otwiera ustawienia właśnie tego panelu."""
+        i = self.st.currentIndex()
+        if STR_PANEL <= i < STR_UST:
+            self.ustawienia_panelu(PANELE[i - STR_PANEL])
+        else:
+            self.strona(2)
+
+    def przelacz_okienko(self, n=None):
+        n = n or PANELE[self.st.currentIndex() - STR_PANEL]
+        self.ust["panele"][n]["okno"] = not self.ust["panele"][n]["okno"]
+        self.zmiana_panelu()
+        self.po_wlaczeniu(n)
+
+    def bind(self, co):
+        if co == "dalej":
+            self.zakladka(1)
+        elif co == "wstecz":
+            self.zakladka(-1)
+        elif co == "overlay":
+            self.overlay(not self.ust["overlay"])
+        elif co == "ukryj":
+            # Ukrywamy kryciem, bo schowane okno mogłoby przy powrocie zabrać fokus grze
+            self.ukryte = not getattr(self, "ukryte", False)
+            self.widocznosc()
+        elif co == "trener":  # silnik sam przestawia ustawienie i potwierdza głosem
+            self.silnik.kolejka.put('coach off' if self.ust["trener"] else 'coach on')
+        elif co == "radar":
+            self.ustaw("rad", not self.ust["rad"])
+            self.radar.uloz()
+        elif co.startswith("okno_"):
+            self.przelacz_okienko(co[5:])
+        else:
+            self.silnik.kolejka.put('fuel one lap ' + ('more' if co == "plus" else 'less'))
+
+    def zasobnik(self):
+        """Ikona przy zegarze: druga droga wyjścia z overlay."""
+        self.tacka = QSystemTrayIcon(self.windowIcon(), self)
+        self.tacka.setToolTip('iRacing Engineer')
+        m = self.menu = QMenu()
+        self.m_over = m.addAction('Turn overlay on', lambda: self.overlay(not self.ust["overlay"]))
+        m.addAction('Show window', self.pokaz_mnie)
+        m.addSeparator()
+        m.addAction('Quit', self.close)
+        self.tacka.setContextMenu(m)
+        # Zwykłe kliknięcie ikony wychodzi z overlay i pokazuje okno
+        self.tacka.activated.connect(lambda r: self.pokaz_mnie() if r in (
+            QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick) else None)
+        self.tacka.messageClicked.connect(self.pokaz_mnie)
+        self.tacka.show()
+
+    def zas_menu(self):
+        self.m_over.setText('Turn overlay off' if self.ust["overlay"] else 'Turn overlay on')
+
+    def pokaz_mnie(self):
+        self.ukryte = False
+        if self.ust["overlay"]:
+            self.overlay(False)
+        self.widocznosc()
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def na_wierzch(self):
+        """Gra potrafi wskoczyć nad okno, więc co chwilę prosimy Windows o miejsce na wierzchu."""
+        if przycisk.WIN:
+            import ctypes
+            for o in ([self] if self.ust["overlay"] else []) + [o for o in self.okno.values() if o] + self.radar.okna():
+                # HWND_TOPMOST, bez przesuwania, zmiany rozmiaru i aktywacji
+                ctypes.windll.user32.SetWindowPos(ctypes.c_void_p(int(o.winId())), ctypes.c_void_p(-1), 0, 0, 0, 0, 0x13)
+
+    def closeEvent(self, e):
+        self.pusc()
+        for o in self.okno.values():
+            if o:
+                o.pusc()
+        self.zapisz()
+        self.radar.stop()
+        e.accept()
+        QApplication.quit()  # osobne okienka nie mogą zostać bez głównego okna
+
+    def strona(self, i):
+        self.st.setCurrentIndex(i)
+        o, zak = self.ust["overlay"], i in self.zakladki()
+        self.wstecz.setVisible(i in (1, 2, STR_UST))
+        for x in self.ik:
+            x.setVisible((zak or i >= STR_PANEL and i != STR_UST) and not o)
+        self.ik[0].setVisible(STR_PANEL <= i < STR_UST and not o)
+        for x in self.ik2:
+            x.setVisible(not o)
+        self.pasek_z.setVisible(STR_PANEL <= i < STR_UST and not o or i == 0 and not o)
+        for b, k in self.zak:
+            b.setVisible(k in self.zakladki())
+            if b.wl != (k == i):
+                b.wl = k == i
+                b.update()
+        self.kropka.setVisible(i == 0)
+        self.tytul_l.setText({0: 'Race', 1: 'Commands', 2: 'Settings', 3: 'Welcome', STR_UST: panele.NAZWY[self.wybrany]}.get(
+            i, panele.NAZWY[PANELE[i - STR_PANEL]] if STR_PANEL <= i < STR_UST else "").upper())
+        self.dopasuj()
+        if i == 3:
+            self.krok = -1
+            self.dalej()
+        self.co300()
+
+    def dopasuj(self):
+        """Zwykłe okno ma na każdej stronie ten sam rozmiar. W overlay karta jest tak mała, jak jej treść."""
+        i, k, over = self.st.currentIndex(), SK[0], self.ust["overlay"]
+        self.prawa.setVisible(not over)
+        for n, p in self.panel.items():
+            p.duzy = not over
+        if not over:
+            sz, wy = round(W0 * k), round(H0 * k)
+            okno = (sz, wy)
+        else:
+            okno = (round(WMAX * k), round(HMAX * k))
+            if STR_PANEL <= i < STR_UST:
+                pan = self.panel[PANELE[i - STR_PANEL]]
+                pan.uloz()
+                (w, h), u = pan.rozmiar(), pan.skala()
+                sz, wy = max(SZER * k, math.ceil(w * u) + 28 * k), math.ceil(h * u) + 56 * k
+            else:
+                sz, wy = SZER * k, 478 * k
+            sz, wy = min(okno[0], round(sz)), min(okno[1], round(wy))
+        if (sz, wy) != (self.szer, self.wys) or okno != self.cel:
+            self.szer, self.wys, self.cel, self.prob = sz, wy, okno, 0
+            self.setFixedSize(*okno)
+            self.marginesy()
+            self.update()
+        elif (self.width(), self.height()) != okno and self.prob < 3 and self.chwyt is None:
+            self.prob += 1  # ktoś z zewnątrz zmienił rozmiar okna; próbujemy parę razy, a nie w kółko
+            self.wymus_rozmiar()
+        if STR_PANEL <= i < STR_UST:
+            self.panel[PANELE[i - STR_PANEL]].uloz()
+        if self.chwyt is None and self.x_uz is not None:
+            self.dosun()
+
+    def marginesy(self):
+        """Treść trzyma się narysowanej karty, nawet gdy Windows zrobi okno większe, niż prosiliśmy. Nadmiar jest przezroczysty."""
+        k = SK[0]
+        m = round(14 * k)
+        n = (m, round(8 * k), m + max(0, self.width() - self.szer), m + max(0, self.height() - self.wys))
+        q = self.layout().contentsMargins()
+        if n != (q.left(), q.top(), q.right(), q.bottom()):
+            self.layout().setContentsMargins(*n)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if self.cel:
+            self.marginesy()
+
+    def wymus_rozmiar(self):
+        w, h = self.cel
+        byl = (self.width(), self.height())
+        self.setFixedSize(w, h)
+        st = ""
+        if przycisk.WIN:
+            import ctypes
+            u, hw, d = ctypes.windll.user32, ctypes.c_void_p(int(self.winId())), self.devicePixelRatioF()
+            st = f", styl {u.GetWindowLongW(hw, -16) & 0xFFFFFFFF:#x}/{u.GetWindowLongW(hw, -20) & 0xFFFFFFFF:#x}"
+            u.SetWindowPos(hw, None, 0, 0, round(w * d), round(h * d), 0x2 | 0x4 | 0x10 | 0x20)  # bez ruszania z miejsca, ramka policzona od nowa
+        self.marginesy()
+        print(f"okno miało {byl[0]}x{byl[1]} zamiast {w}x{h}, teraz {self.width()}x{self.height()}, windows {self.rozmiar_windows()}{st}", flush=True)
+
+    def zapisz(self):
+        """Najpierw do pliku obok, potem podmiana: przerwany zapis nie skasuje ustawień. Blokada, bo zapisuje też wątek AI."""
+        with ZAPIS:
+            try:
+                t = json.dumps(self.ust, ensure_ascii=False, indent=1)
+                with open(PLIK + ".tmp", "w", encoding="utf-8") as f:
+                    f.write(t)
+                os.replace(PLIK + ".tmp", PLIK)
+            except (OSError, TypeError, ValueError) as e:
+                print("zapis:", e)
+
+    def rozmownosc(self, v):
+        v.addWidget(etyk('How much the engineer talks', "szary"))
+        c, o = self.lista("rozmowa", list(ROZMOWA.items())), etyk(ROZMOWA_OPIS[self.ust["rozmowa"]], "szary", True)
+        c.currentIndexChanged.connect(lambda i: o.setText(ROZMOWA_OPIS[c.itemData(i)]))
+        v.addWidget(c)
+        v.addWidget(o)
+        v.addWidget(etyk('The spotter has its own switch. You can also say “talk less” or “talk more”.', "szary", True))
+
+    def ustaw(self, n, v):
+        if n == "rozmowa" and self.silnik:
+            self.silnik.cicho = False
+        self.ust[n] = v
+        self.zapisz()
+
+    def nowy_silnik(self, udawany):
+        if self.silnik:
+            self.silnik.dziala = False
+        self.udawany = self.radar.demo = udawany
+
+        def mow(t, pilne):
+            self.s_mowi.emit(t)
+            self.mowa.mow(t, pilne)
+        self.silnik = silnik.Silnik(demo.Demo() if udawany else irsdk.IRSDK(), mow, self.ust)
+        self.silnik.start()
+
+    # --- strona główna ---------------------------------------------------------
+    def buduj_glowna(self):
+        w = QWidget()
+        dwie = QHBoxLayout(w)
+        dwie.setContentsMargins(0, 0, 0, 0)
+        dwie.setSpacing(10)
+        lewa = QWidget()
+        lewa.setFixedWidth(SZER_T)
+        dwie.addWidget(lewa)
+        # Po prawej to, na co patrzy się najczęściej; w overlay ta część znika
+        self.prawa = QWidget()
+        v = QVBoxLayout(self.prawa)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(8)
+        self.podglady = []
+        for n, ile in (("relative", 9), ("strategia", 10)):
+            f = QFrame(objectName="panel")
+            g = QVBoxLayout(f)
+            g.setContentsMargins(10, 6, 10, 8)
+            p = panele.Panel(n, self.ust)
+            p.na_klik, p.duzy, p.tytul_w, p.maks = self.kamera, True, True, 1.0
+            g.addWidget(p)
+            self.podglady.append(p)
+            v.addWidget(f, ile)
+        dwie.addWidget(self.prawa, 1)
+        z = QVBoxLayout(lewa)
+        z.setContentsMargins(0, 0, 0, 0)
+        z.setSpacing(8)
+        self.deska = Deska()
+        z.addWidget(self.deska)
+        rz = QHBoxLayout()
+        rz.setSpacing(8)
+        f = QFrame(objectName="panel")
+        f.setFixedHeight(132)
+        v = QVBoxLayout(f)
+        v.setContentsMargins(12, 8, 12, 10)
+        v.setSpacing(6)
+        h = QHBoxLayout()
+        self.pal, self.pal2 = etyk('FUEL', "naglowek"), etyk("", "szary")
+        h.addWidget(self.pal)
+        h.addStretch()
+        h.addWidget(self.pal2)
+        v.addLayout(h)
+        self.pasek = Pasek()
+        v.addWidget(self.pasek)
+        self.pal3 = etyk("", "szary")
+        v.addWidget(self.pal3)
+        v.addStretch()
+        h = QHBoxLayout()
+        h.setSpacing(6)
+        self.tank = etyk("", "mocny")
+        h.addWidget(self.tank, 1)
+        for t, k in (('−1 lap', 'one less lap of fuel'), ('+1 lap', 'one more lap of fuel')):
+            b = guzik(t, lambda k=k: self.silnik.kolejka.put(k), "maly")
+            b.setToolTip(k.capitalize())
+            h.addWidget(b)
+        v.addLayout(h)
+        rz.addWidget(f, 1)
+        f = QFrame(objectName="panel")
+        f.setFixedSize(122, 132)
+        v = QVBoxLayout(f)
+        v.setContentsMargins(11, 8, 11, 8)
+        v.setSpacing(4)
+        l = etyk('TIRES', "naglowek")
+        l.setAlignment(Qt.AlignHCenter)
+        v.addWidget(l)
+        g = QGridLayout()
+        g.setSpacing(6)
+        self.kola = []
+        for n_, (t, n, kogo, bit) in enumerate((('LF', 'left front', 'left front', 1), ('RF', 'right front', 'right front', 2),
+                                                ('LR', 'left rear', 'left rear', 4), ('RR', 'right rear', 'right rear', 8))):
+            b = Kolo(t)
+            na_nacisk(b, lambda n=n, k=kogo, bit=bit: self.silnik.kolejka.put(
+                f'no {k}' if self.silnik.stan.get("opony_pit", 0) & bit else f'add {n}'))
+            b.setToolTip(n.replace("ą", "a").capitalize())
+            self.kola.append((b, bit))
+            g.addWidget(b, n_ // 2, n_ % 2)
+        v.addLayout(g)
+        rz.addWidget(f)
+        z.addLayout(rz)
+        self.pog = etyk("", "szary")
+        self.pog.setAlignment(Qt.AlignHCenter)
+        z.addWidget(self.pog)
+
+        f = QFrame(objectName="panel")
+        f.setMinimumHeight(58)
+        h = QHBoxLayout(f)
+        h.setContentsMargins(10, 4, 12, 4)
+        h.setSpacing(8)
+        self.fala = Fala()
+        h.addWidget(self.fala)
+        v = QVBoxLayout()
+        v.setSpacing(0)
+        self.rozm1, self.rozm2 = etyk("", "szary"), etyk("", "mocny", True)
+        v.addStretch()
+        v.addWidget(self.rozm1)
+        v.addWidget(self.rozm2)
+        v.addStretch()
+        h.addLayout(v, 1)
+        z.addWidget(f, 1)
+        return w
+
+    def rozmowa(self, mala, duza, ms=0):
+        self.rozm1.setText(mala)
+        self.rozm1.setVisible(bool(mala))
+        m = self.rozm2.fontMetrics()
+        szer, linie = (SZER_T - 106) * SK[0], (1 if mala else 2) if self.ust["overlay"] else 3
+        # Ucinamy długą odpowiedź do miejsca na pasku; całość jest w dymku
+        self.rozm2.setToolTip(duza if m.horizontalAdvance(duza) > szer * linie * .92 else "")
+        self.rozm2.setText(m.elidedText(duza, Qt.ElideRight, int(szer * linie * (.92 if linie > 1 else 1))))
+        if ms:
+            self.czas_odp.start(ms)
+
+    def podpowiedz(self):
+        s = self.model[0]
+        if s == "pobieram2":
+            # Prostszy model już działa, więc tylko informujemy
+            self.rozmowa(f'Downloading better speech recognition: {self.model[1] * 100:.0f}%', 'You can already talk')
+        elif s == "blad":
+            self.rozmowa('Speech download failed', 'Check your internet connection and restart')
+        elif s not in ("gotowy", "blad2"):
+            self.rozmowa("", f'Downloading English speech: {self.model[1] * 100:.0f}%' if s == "pobieram"
+                         else 'Getting speech recognition ready')
+        elif not self.mik_ok:
+            self.rozmowa("The microphone isn't working", 'Pick another one in the settings')
+        elif self.ust["ptt"]:
+            self.rozmowa('Hold and talk', przycisk.opis(self.ust["ptt"]).capitalize())
+        else:
+            self.rozmowa("", "Say “engineer” and a command" if self.ust["ciagle"] else
+                         'Set a push-to-talk button in the settings')
+
+    def uslyszane(self, t):
+        self.ostatnio = t
+        self.rozmowa("", f'“{t}”' if t else "I didn't hear anything. Say again.", 5000)
+        if t:
+            self.silnik.kolejka.put(t)
+        if self.probuje:
+            self.k_wynik.setText(f'I heard: “{t}”' if t else "I didn't hear anything. Hold the button until you finish talking.")
+
+    def odpowiedz(self, t):
+        self.rozmowa("", t, 12000)
+        if self.probuje:
+            self.k_wynik.setText(f"I heard: “{getattr(self, 'ostatnio', '')}”\n\n{t}")
+
+    def stan_modelu(self, s, u):
+        self.model = (s, u)
+        if not self.czas_odp.isActive():
+            self.podpowiedz()
+        if self.probuje:
+            self.opis_proby()
+
+    def stan_glosu(self, ok):
+        self.glos_pl = ok
+        self.odswiez_glos()
+
+    # --- panele ------------------------------------------------------------
+    def buduj_panel(self, n):
+        w = QWidget()
+        v = QVBoxLayout(w)
+        v.setContentsMargins(0, 0, 0, 0)
+        p = panele.Panel(n, self.ust)
+        p.na_klik = self.kamera
+        v.addWidget(p)
+        self.panel[n] = p
+        return w
+
+    def zakladki(self):
+        return [0] + [STR_PANEL + i for i, n in enumerate(PANELE) if self.ust["panele"][n]["zakladka"]]
+
+    def zmiana_panelu(self):
+        """Po każdej zmianie ustawień panelu: zapis, okienka, zakładki i rozmiar."""
+        self.zapisz()
+        for b, i in self.zak:
+            b.setVisible(i in self.zakladki())
+        self.okienka()
+        self.dopasuj()
+
+    def kamera(self, i):
+        """Kliknięte auto w Relative albo w Wynikach podczas powtórki."""
+        if self.silnik.stan.get("replay"):
+            self.silnik.kamera(i)
+
+    # --- osobne okienka i sesja --------------------------------------------------------
+    def pilnuj_sesji(self):
+        """Okienka i overlay pojawiają się z początkiem sesji, a znikają 2 sekundy po jej końcu."""
+        t = time.monotonic()
+        if self.silnik.stan:
+            self.ost_dane, self.ost_stan = t, self.silnik.stan
+        jest = t - self.ost_dane < 2
+        if jest == self.sesja:
+            return
+        self.sesja = jest
+        if jest:
+            self.ustawiaj(False)
+        if self.ust["over_auto"] and self.ust["poznany"]:
+            if jest and self.ust["over_byl"] and not self.ust["overlay"]:
+                self.overlay(True, True)
+            elif not jest and self.ust["overlay"]:
+                self.ust["over_byl"] = True
+                self.overlay(False, True)
+        self.okienka()
+
+    def demo_pozycje(self):
+        return getattr(self.silnik.ir, "v", {}).get("CarIdxLapDistPct")
+
+    def ustawiaj(self, tak):
+        """Pokazuje włączone okienka poza sesją, z przykładowymi danymi."""
+        if tak and self.ust["overlay"]:
+            self.overlay(False)
+        self.ustawiam = tak
+        self.opis_ustaw()
+        self.okienka()
+
+    def opis_ustaw(self):
+        for b in self.b_ustaw:
+            b.setText('Done, hide the overlays' if self.ustawiam else 'Arrange the overlays now')
+
+    def guzik_ustaw(self):
+        b = guzik("", lambda: self.ustawiaj(not self.ustawiam))
+        self.b_ustaw.append(b)
+        b.destroyed.connect(lambda _=None, b=b: self.b_ustaw.remove(b) if b in self.b_ustaw else None)
+        self.opis_ustaw()
+        return b
+
+    def po_wlaczeniu(self, n):
+        """Okienko włączone poza sesją od razu widać, inaczej wyglądałoby na zepsute."""
+        if self.ust["panele"][n]["okno"] and not self.sesja and not self.ust["overlay"]:
+            self.ustawiaj(True)
+
+    def dane_okienek(self):
+        s = self.silnik.stan
+        if s or not self.ustawiam:
+            return s
+        if not self.ost_stan:
+            self.ost_stan = panele.przyklad()
+        return {**self.ost_stan, "replay": False}
+
+    def okienka(self):
+        """Tworzy i zamyka osobne okienka zgodnie z ustawieniami i sesją."""
+        wolno = self.ust["poznany"] and (self.sesja or self.ustawiam or not self.ust["over_auto"])
+        dane = self.dane_okienek()
+        for n in PANELE:
+            u, o = self.ust["panele"][n], self.okno.get(n)
+            chce = u["okno"] and wolno and self.pora(n)
+            if o and not chce:
+                o.pusc()
+                o.close()
+                o.deleteLater()
+                o = self.okno[n] = None
+            if chce and not o:
+                o = self.okno[n] = panele.Okienko(n, self.ust, self.zapisz, self.kamera, self.po_skali)
+                o.ustaw(dane)
+                o.move(*self.miejsce_okienka(n))
+                self.tryb_okienka(n, o)
+                o.setWindowOpacity(self.krycie_okienek())
+                o.show()
+            if o:
+                o.ustaw(dane)
+        self.widocznosc()
+
+    def pora(self, n):
+        """Race Control pokazuje się sam, gdy jedzie kolega z zespołu, a uszkodzenia, gdy coś się stało."""
+        if n == "szkody" and not self.ustawiam and self.ust["panele"][n]["sam"]:
+            s = self.silnik.stan
+            return bool((s.get("szkody") or {}).get("kod")) if s else self.okno.get(n) is not None
+        if n != "kontrola" or self.ustawiam:
+            return True
+        k, s = self.ust["panele"][n]["kiedy"], self.silnik.stan
+        if not s:  # chwila przerwy w danych nie zamyka okienka
+            return self.okno.get(n) is not None
+        return k == "" or bool(s.get("spotuje") if k == "spot" else not s.get("na_torze"))
+
+    def zywe_mapy(self):
+        """Widoczne mapy dostają każdą klatkę gry. Gdy żadnej nie widać, wątek nie pracuje."""
+        i = self.st.currentIndex() - STR_PANEL
+        w = [o.panel for n, o in self.okno.items() if o and n in ("mapa", "kontrola") and self.krycie_okienek()]
+        if 0 <= i < len(PANELE) and PANELE[i] in ("mapa", "kontrola") and self.widac_okno():
+            w.append(self.panel[PANELE[i]])
+        return w
+
+    def widac_okno(self):
+        return self.isVisible() and not self.isMinimized() and self.windowOpacity() > 0
+
+    def klatka_map(self):
+        self.pozycje.czeka = False
+        for p in self.zywe_mapy():
+            p.update()
+
+    def miejsce_okienka(self, n):
+        """Zapisane miejsce, a gdy tego monitora teraz nie ma, zastępcze. Zapisane zostaje na później."""
+        p = panele.z_ukl(self.ust["panele"][n], "poz")
+        if p and any(s.availableGeometry().contains(p[0] + 20, p[1] + 10) for s in QGuiApplication.screens()):
+            return p
+        e, k = QGuiApplication.primaryScreen().availableGeometry(), PANELE.index(n)
+        return [e.left() + 40 + 60 * k, e.top() + 60 + 90 * k]
+
+    def uklad(self):
+        """Za kierownicą jeden układ okienek, a w powtórce, garażu i menu drugi. Każde przesunięcie trafia do tego, który widać."""
+        s = self.silnik.stan
+        if not s or self.ustawiam:  # bez danych zostaje to, co jest; układanie poza sesją dotyczy jazdy
+            chce = "jazda" if self.ustawiam or not self.ust["ukl_osobny"] else panele.UKLAD[0]
+        else:
+            chce = "jazda" if s.get("na_torze") or not self.ust["ukl_osobny"] else "menu"
+        if chce == panele.UKLAD[0]:
+            self.ukl_od = None
+            return
+        t = time.monotonic()
+        if self.ukl_od is None:
+            self.ukl_od = t
+        if t - self.ukl_od < .3 or any(o and (o.chwyt is not None or o.ciagnie) for o in self.okno.values()):
+            return
+        self.ukl_od = None
+        for o in self.okno.values():
+            if o:
+                o.pusc()
+        panele.UKLAD[0] = chce
+        for n, o in self.okno.items():
+            if o:
+                o.move(*self.miejsce_okienka(n))
+                o.dopasuj(True)
+                o.panel.update()
+        if self.st.currentIndex() == STR_UST:  # suwak rozmiaru dotyczy teraz drugiego układu
+            self.ustawienia_panelu(self.wybrany, self.pan_s.verticalScrollBar().value())
+
+    def rozstaw(self):
+        """Po odłączeniu albo powrocie monitora wszystko wraca na zapisane miejsca."""
+        for n, o in self.okno.items():
+            if o and o.chwyt is None and not o.ciagnie:
+                o.move(*self.miejsce_okienka(n))
+        if self.chwyt is None:
+            self.dosuniete = None
+            self.na_miejsce()
+            self.dopasuj()
+
+    def tryb_okienka(self, n, o):
+        """W overlay okienka przepuszczają mysz, a w powtórce w Relative i Wynikach da się kliknąć auto."""
+        over = self.ust["overlay"] and not self.ustawiam
+        klik = ("kol" in self.ust["panele"][n] or n == "kontrola") and self.silnik.stan.get("replay") and self.krycie_okienek()
+        o.tryb(bool(over and not klik), bool(over))
+
+    def krycie_okienek(self):
+        poza = self.ust["tylko_tor"] and self.ust["overlay"] and not self.silnik.stan.get("na_torze")
+        return 0 if getattr(self, "ukryte", False) or poza else 1
+
+    def po_skali(self, n):
+        """Suwak w ustawieniach idzie za rozciąganiem okienka."""
+        if self.s_skala and self.s_skala[0] == n:
+            _, s, l = self.s_skala
+            x = panele.z_ukl(self.ust["panele"][n], "skala")
+            s.blockSignals(True)
+            s.setValue(x)
+            s.blockSignals(False)
+            l.setText(f"{x}%")
+
+    def widocznosc(self):
+        ukr = getattr(self, "ukryte", False)
+        self.setWindowOpacity(0 if ukr or (self.ust["overlay"] and self.ust["bez_glownego"]) else self.ust["krycie"] / 100)
+        self.radar.widac(not ukr)
+        k = self.krycie_okienek()
+        for n, o in self.okno.items():
+            if o:
+                o.setWindowOpacity(k)
+                self.tryb_okienka(n, o)
+
+    def ustawienia_panelu(self, n, przewin=0):
+        """Buduje stronę ustawień panelu od nowa, żeby kolejność kolumn była zawsze aktualna."""
+        self.wybrany, u, self.prz_panel = n, self.ust["panele"][n], []
+        s, v = self.przewijane()
+        v.setSpacing(5)
+
+        def wl(k, t):
+            def zm(x):
+                u[k] = x
+                self.zmiana_panelu()
+                if k == "okno":
+                    self.po_wlaczeniu(n)
+            v.addWidget(Przelacznik(t, u[k], zm))
+
+        def wybor(k, t, opcje):
+            v.addWidget(etyk(t, "szary"))
+            c = Lista()
+            c.setFocusPolicy(Qt.NoFocus)
+            for w, o in opcje:
+                c.addItem(o, w)
+            c.setCurrentIndex(max(0, c.findData(u[k])))
+
+            def zm(i):
+                u[k] = c.itemData(i)
+                self.zmiana_panelu()
+            c.activated.connect(zm)
+            v.addWidget(c)
+        v.addWidget(etyk('Where to show', "sekcja"))
+        wl("zakladka", 'Tab in the main window')
+        wl("okno", 'Separate overlay on top of the sim')
+        v.addWidget(self.guzik_ustaw())
+        if panele.UKLAD[0] == "menu" and u["skala_m"] is None:
+            u["skala_m"] = u["skala"]
+        w = self.suwak(panele.kl_ukl("skala"), 'Overlay size', panele.SKALA_OD, panele.SKALA_DO, lambda x: f"{x:.0f}%", d=u)
+        self.s_skala = (n, w.s, w.l)
+        v.addWidget(w)
+        v.addWidget(etyk('You can also drag the bottom right corner of the overlay, or scroll with Ctrl held.', "szary", True))
+        v.addWidget(self.suwak("tlo", 'Overlay background', 0, 100, lambda x: f"{x:.0f}%", d=u))
+        if n == "strategia":
+            v.addWidget(etyk('Fuel calculator', "sekcja"))
+            v.addWidget(etyk('Overlay layout', "szary"))
+            c0 = Lista()
+            c0.setFocusPolicy(Qt.NoFocus)
+            for w_, t_ in panele.UKL_PAL.items():
+                c0.addItem(t_, w_)
+            c0.setCurrentIndex(max(0, c0.findData(u["uklad"])))
+            c0.activated.connect(lambda i: (u.update(uklad=c0.itemData(i)), self.przebuduj_panel(s)))
+            v.addWidget(c0)
+            if u["uklad"] == "pelny":
+                wl("stan", 'Tank, laps and refueling')
+                wl("zuz", 'Usage table')
+                wl("prog", 'Projection for this lap')
+                wl("zasieg", 'Fuel save: usage needed to go longer')
+                v.addWidget(etyk('Three large fields, use the arrows to reorder', "szary"))
+                self.lista_pol(v, s, u["kafle"], panele.POLA_PAL, lambda k: panele.POLA_PAL[k][2], 1, 3)
+            else:
+                wl("pasek", 'Fuel level bar')
+                v.addWidget(etyk('What to show, use the arrows to reorder', "szary"))
+                self.lista_pol(v, s, u["pola"], panele.POLA_PAL, lambda k: panele.POLA_PAL[k][2], 1)
+            wl("stinty", 'Stint bar along the bottom')
+            v.addWidget(etyk('The tab in the main window always shows the full layout.', "szary", True))
+            v.addWidget(etyk('Calculation', "sekcja"))
+            v.addWidget(self.suwak("zapas", 'Fuel margin at the finish', 0, 1, lambda x: ("0" if x == 0 else "1" if x == 1 else silnik.ul(x)) + ' laps', 5))
+            v.addWidget(etyk('Fuel step in the sim', "szary"))
+            c = Lista()
+            c.setFocusPolicy(Qt.NoFocus)
+            for w_, t_ in ((0, 'Automatic'), (.1, '0.1 L'), (.25, '0.25 L'), (.5, '0.5 L'), (1.0, "1 L")):
+                c.addItem(t_, w_)
+            c.setCurrentIndex(max(0, c.findData(self.ust["pal_krok"])))
+            c.activated.connect(lambda i: self.ustaw("pal_krok", c.itemData(i)))
+            v.addWidget(c)
+            v.addWidget(etyk('Automatic: 0.5 L until the app spots a smaller step when you change fuel in the sim.', "szary", True))
+        if n == "szkody":
+            v.addWidget(etyk('Damage', "sekcja"))
+            wl("sam", 'Show the overlay only when something is damaged')
+            v.addWidget(etyk("The sim tells the app whether the car needs repairs. It gives the exact repair time only in the pit stall. Before that you see an estimate from your own similar repairs, once the app has seen at least three. The app works out the zones on the car from the force and direction of the impacts, because the sim doesn't share its damage map.", "szary", True))
+        if n == "kontrola":
+            v.addWidget(etyk("Race Control", "sekcja"))
+            wybor("kiedy", 'When to show the overlay', [("spot", 'When a teammate is driving'), ("poza", "From joining the sim, whenever I'm not in the car"), ("", 'Always, including while driving')])
+            v.addWidget(self.suwak("przed", 'Start the replay this many seconds before the event', 2, 20, lambda x: f"{x:.0f} s", d=u))
+            wl("poza", 'Log off-tracks')
+            v.addWidget(etyk("Click an event in the list or on the map and the replay starts just before it, with the Chase camera. Clicking a car on the map shows it live, and “My car live” takes you back to yours. Standings and Relative then follow the car you're watching. Works when you're not in the car. The mouse wheel scrolls the list.", "szary", True))
+        if n in ("mapa", "kontrola"):
+            v.addWidget(etyk('Track Map', "sekcja"))
+            wybor("podpis", 'Label on cars', [("poz", 'Position'), ("nr", 'Car number'), ("", 'No label')])
+            wybor("obrot", 'Rotation', [(0, 'Same as iRacing'), (90, "90°"), (180, "180°"), (270, "270°")])
+            wl("odbicie", 'Mirror')
+            wl("sektory", 'Show sectors')
+            wl("zakrety", 'Turn numbers')
+            if not self.silnik.mapa.gotowa:
+                v.addWidget(guzik('Redraw the track', lambda: self.silnik.mapa.od_nowa(), ostroznie=True))
+        if n == "trener":
+            v.addWidget(self.suwak("ile", 'Corners in the list', 1, 15, lambda x: f"{x:.0f}", d=u))
+            self.ustawienia_trenera(v)
+        if "ikony" in u:
+            v.addWidget(etyk('Icons', "sekcja"))
+            wl("ikony", 'Car status icons')
+            v.addWidget(panele.Legenda([k for k in info.IKONY if k not in {"mapa": ("kamera", "boks", "znacznik", "radio"), "kontrola": ("kamera", "boks", "radio")}.get(n, ("kontakt", "postoj", "znacznik"))]))
+            if n in ("mapa", "kontrola"):
+                v.addWidget(etyk('Gray ring: car in pit lane.', "szary", True))
+            else:
+                v.addWidget(etyk('In the replay screen, click a driver and the Chase camera shows that car live. Works in overlay mode too.', "szary", True))
+        if "kol" in u:
+            v.addWidget(etyk('Table', "sekcja"))
+            if "wszystkie" in u:
+                p_ = Przelacznik('All classes', u["wszystkie"], lambda x: (u.update(wszystkie=x), self.przebuduj_panel(s)))
+                v.addWidget(p_)
+            if u.get("wszystkie"):
+                self.klasy_w_tabeli(v, u)
+            else:
+                v.addWidget(self.suwak("ile", 'Cars ahead and behind' if n == "relative" else 'Number of drivers',
+                                       1 if n == "relative" else 3, 8 if n == "relative" else panele.KL_MAKS, lambda x: f"{x:.0f}", d=u))
+            v.addWidget(etyk('Scroll over the table to move through the list' + (' toward the cars ahead or behind' if n == "relative" else ', each class separately')
+                             + f'. It returns to you {panele.WROC} seconds after you stop scrolling.', "szary", True))
+            wl("pelne", 'Full name')
+            wl("zm_ramka", 'SR and iRating in one frame')
+            wl("zm_pokaz", 'Predicted SR and iRating changes in the frame')
+            v.addWidget(etyk("The changes are estimates, in green or red. They show in the shared frame, so the SR and iRating columns have to sit next to each other. Outside a race, the iRating change shows what would happen if the race ended in the current order of lap times. You'll see rivals' SR change only once official results are out, because until then the sim hides their incidents.", "szary", True))
+            v.addWidget(etyk('Columns, use the arrows to reorder', "sekcja"))
+            self.lista_pol(v, s, u["kol"], [k for k in panele.KOL if k != "luka" or n == "relative"], lambda k: panele.KOL[k][1], 1)
+        v.addWidget(etyk('Top bar', "sekcja"))
+        wl("tytul", 'Overlay title')
+        v.addWidget(etyk(f'Pick up to {info.MAKS} fields. Use the arrows to reorder.', "szary", True))
+        wl("belki_zak", 'Show the bars in the main window too')
+        self.lista_pol(v, s, u["gora"], info.POLA, lambda k: info.POLA[k][1], 0, info.MAKS)
+        v.addWidget(etyk('Bottom bar', "sekcja"))
+        self.lista_pol(v, s, u["stopka"], info.POLA, lambda k: info.POLA[k][1], 0, info.MAKS)
+        v.addSpacing(8)
+
+        def domyslne():
+            zostaw = {k: u[k] for k in ("okno", "poz", "poz_m")}
+            u.clear()
+            u.update(panele.uzupelnij({})[n])
+            u.update(zostaw)
+            if n == "trener":
+                self.ust.update({k: w for k, w in trener.DOM.items() if k != "trener"})
+                self.ust["tr_krytyka"] = info.DOM["tr_krytyka"]
+            self.przebuduj_panel(s)
+        b = guzik('Restore defaults', domyslne, ostroznie=True)
+        b.setProperty("grupa", 'Overlay')
+        v.addWidget(b)
+        gr, self.pan_s = self.podziel(v, SEKCJE_PAN), s
+        srodek, rzad, chipy = QVBoxLayout(), QHBoxLayout(), {}
+        srodek.setSpacing(8)
+        rzad.setSpacing(5)
+
+        def pokaz(k, g=gr, c=chipy):
+            self.podzakl[n] = k
+            for x, w in g.items():
+                w.setVisible(x == k)
+            self.zaznacz(c, k, "chip")
+            s.verticalScrollBar().setValue(0)
+        for k in gr:
+            chipy[k] = guzik(k, lambda k=k: pokaz(k), "chip")
+            rzad.addWidget(chipy[k])
+        rzad.addStretch()
+        srodek.addLayout(rzad)
+        srodek.addWidget(s, 1)
+        k = self.podzakl.get(n, 'Coach' if n == "trener" else 'Overlay')
+        pokaz(k if k in gr else next(iter(gr)))
+        str_, nawi = self.strona_ustawien(srodek)
+        self.zaznacz(nawi, n, "nawi")
+        stary = self.st.widget(STR_UST)
+        self.st.insertWidget(STR_UST, str_)
+        skaluj(str_, SK[0])
+        if stary:
+            self.st.removeWidget(stary)
+            stary.deleteLater()
+        self.strona(STR_UST)
+        if przewin:
+            QTimer.singleShot(0, lambda: s.verticalScrollBar().setValue(przewin))
+
+    def klasy_w_tabeli(self, v, u):
+        def opis(x):
+            return "ukryta" if x == 0 else f"{x:.0f}"
+        v.addWidget(etyk('Drivers to show per class (0 hides the class)', "szary"))
+        v.addWidget(self.suwak("ile_ja", 'My class', 0, panele.KL_MAKS, opis, d=u))
+        v.addWidget(self.suwak("ile_in", 'Other classes', 0, panele.KL_MAKS, opis, d=u))
+        v.addWidget(etyk("You and the leader are always visible when there's room for at least two drivers.", "szary", True))
+
+    def lista_pol(self, v, s, kol, wszystkie, opis, min_, maks=99):
+        """Przełączniki ze strzałkami: wybrane pola na górze, w swojej kolejności."""
+        for k in kol + [k for k in wszystkie if k not in kol]:
+            if k not in wszystkie:
+                continue
+            w = QWidget()
+            h = QHBoxLayout(w)
+            h.setContentsMargins(0, 0, 0, 0)
+            h.setSpacing(2)
+
+            def zm(x, k=k):
+                if x and k not in kol and len(kol) < maks:
+                    kol.append(k)
+                elif not x and k in kol and len(kol) > min_:
+                    kol.remove(k)
+                self.przebuduj_panel(s)
+
+            def przesun(o, k=k):
+                i = kol.index(k)
+                if 0 <= i + o < len(kol):
+                    kol[i], kol[i + o] = kol[i + o], kol[i]
+                    self.przebuduj_panel(s)
+            p = Przelacznik(opis(k), k in kol, zm)
+            p.setEnabled(k in kol or len(kol) < maks)
+            h.addWidget(p, 1)
+            for r, o in (("gora", -1), ("dol", 1)):
+                b = Ikonka(r, 'Move up' if o < 0 else 'Move down', lambda o=o, f=przesun: f(o))
+                b.setEnabled(k in kol)
+                h.addWidget(b)
+            v.addWidget(w)
+
+    def ustawienia_trenera(self, v):
+        """Wszystko o trenerze. Strona powstaje od nowa, więc jej kontrolki nie trafiają na stałe listy."""
+        def wl(k, t):
+            p = Przelacznik(t, self.ust[k], lambda x: self.ustaw(k, x))
+            self.prz_panel.append((k, p))
+            v.addWidget(p)
+
+        def suw(k, t, od, do, opis, dziel=1):
+            v.addWidget(self.suwak(k, t, od, do, opis, dziel))
+        v.addWidget(etyk('Coach', "sekcja"))
+        wl("trener", 'Coach on')
+        suw("tr_co", 'How often', 1, 10, lambda x: 'every lap' if x == 1 else f'every {silnik.okr(int(x))}')
+        suw("tr_prog", 'Speak up when I lose at least', .05, .5, lambda x: silnik.ul(x, 2) + " s", 100)
+        suw("tr_ile", 'Tips at a time', 1, 3, lambda x: f"{x:.0f}")
+        v.addWidget(etyk('Compare with', "szary"))
+        c = Lista()
+        c.setFocusPolicy(Qt.NoFocus)
+        for w, o in trener.WZORY:
+            c.addItem(o, w)
+        c.setCurrentIndex(max(0, c.findData(self.ust["tr_wzor"])))
+        c.activated.connect(lambda i: self.ustaw("tr_wzor", c.itemData(i)))
+        v.addWidget(c)
+        v.addWidget(etyk('How to name corners', "szary"))
+        c2 = Lista()
+        c2.setFocusPolicy(Qt.NoFocus)
+        for w, o in (("oba", 'Number and name'), ("numer", 'Number only'), ("nazwa", 'Name only')):
+            c2.addItem(o, w)
+        c2.setCurrentIndex(max(0, c2.findData(self.ust.get("tr_nazwy", "oba"))))
+        c2.activated.connect(lambda i: self.ustaw("tr_nazwy", c2.itemData(i)))
+        v.addWidget(c2)
+        v.addWidget(etyk('When it speaks', "sekcja"))
+        wl("tr_trening", 'Practice')
+        wl("tr_kwal", 'Qualify')
+        wl("tr_wyscig", 'Race')
+        wl("tr_przyp", 'Remind me before the corner')
+        wl("tr_pochwal", 'Tell me when I improve')
+        v.addWidget(etyk('What it looks at', "sekcja"))
+        for k, t in trener.TEMATY:
+            wl("tr_" + k, t)
+        v.addWidget(etyk('Speaking style', "sekcja"))
+        wl("tr_krytyka", info.OPISY["tr_krytyka"])
+        v.addWidget(etyk(info.OPISY["wulgar"], "szary"))
+        c3 = Lista()
+        c3.setFocusPolicy(Qt.NoFocus)
+        for w, o in info.WYBORY["wulgar"]:
+            c3.addItem(o, w)
+        c3.setCurrentIndex(max(0, c3.findData(self.ust["wulgar"])))
+        c3.activated.connect(lambda i: self.ustaw("wulgar", c3.itemData(i)))
+        v.addWidget(c3)
+        v.addWidget(etyk('Only swears when commenting on your driving, never in spotter or pit calls.', "szary", True))
+        wl("tr_ai", 'AI words the tips')
+        v.addWidget(etyk('Coach AI', "szary"))
+        c4, l4 = Lista(), etyk("", "szary", True)
+        c4.setFocusPolicy(Qt.NoFocus)
+        for w, o in AI_TRENERA:
+            c4.addItem(o, w)
+        c4.setCurrentIndex(max(0, c4.findData(self.ust.get("tr_ai_co", ""))))
+
+        def opis():
+            co = self.ust.get("tr_ai_co", "") or self.ust["ai"]
+            l4.setText({"": 'AI is off in the settings. The coach uses ready-made phrases.',
+                        "groq": "" if self.ust["ai_klucz"] else 'The Groq key is missing. Add it in the settings under AI agent.',
+                        "ollama": "" if self.ust["ai_ollama"] else "No Ollama model selected. You'll find it in the settings under AI agent.",
+                        "claude": "" if ai.CLAUDE.program() else "I can't find Claude Code. Install it in the settings under AI agent."}.get(co, ""))
+            l4.setVisible(bool(l4.text()))
+
+        def zm4(i):
+            self.ustaw("tr_ai_co", c4.itemData(i))
+            opis()
+            self.silnik.rozgrzej_ai()
+        c4.activated.connect(zm4)
+        v.addWidget(c4)
+        v.addWidget(l4)
+        opis()
+        v.addWidget(etyk("A free Claude account doesn't work with external apps, you need a Pro plan or higher. If the AI fails, the coach uses ready-made phrases.", "szary", True))
+        v.addWidget(etyk('Corner names', "sekcja"))
+        tr = getattr(self.silnik, "trener", None)
+        zakr = tr.zakr if tr else []
+        v.addWidget(etyk('The app recognizes the track by itself. You can also type your own names and the coach will use them.' if zakr else 'They appear after your first clean lap on this track.', "szary", True))
+        for k, z in enumerate(zakr):
+            w = QWidget()
+            h = QHBoxLayout(w)
+            h.setContentsMargins(0, 0, 0, 0)
+            h.addWidget(etyk(f"{z.get('nr') or k + 1}, {('left' if z['kier'] == 'lewy' else 'right')}"), 1)
+            p = QLineEdit(z["nazwa"])
+            p.setPlaceholderText(z.get("oryg") or f"Turn {z.get('nr') or k + 1}")
+            p.setMaxLength(24)
+            p.setFixedWidth(250)
+            p.setFocusPolicy(Qt.ClickFocus)
+
+            def zm(p=p, z=z):
+                t = " ".join(p.text().split())
+                if t != z["nazwa"]:
+                    z["nazwa"] = t
+                    tr.zapisz()
+            p.editingFinished.connect(zm)
+            p.returnPressed.connect(p.clearFocus)
+            h.addWidget(p)
+            v.addWidget(w)
+        if tr:
+            def od_nowa():
+                tr.od_nowa()
+                QTimer.singleShot(0, lambda: self.ustawienia_panelu("trener"))
+            v.addSpacing(4)
+            b = guzik('Start learning again', od_nowa, ostroznie=True)
+            b.setToolTip('Deletes the reference lap and corner names for this car and track')
+            v.addWidget(b)
+        v.addWidget(etyk('Corner names: Lovely Sim Racing, CC BY-NC-SA 4.0', "szary", True))
+
+    def przebuduj_panel(self, s):
+        p = s.verticalScrollBar().value()
+        self.zmiana_panelu()
+        # Dopiero po zakończeniu kliknięcia, bo usuwamy też kliknięty przełącznik
+        QTimer.singleShot(0, lambda: self.ustawienia_panelu(self.wybrany, p))
+
+    # --- komendy -----------------------------------------------------------
+    def przewijane(self):
+        w = QWidget(objectName="przew")
+        v = QVBoxLayout(w)
+        v.setContentsMargins(0, 0, 6, 0)
+        v.setSpacing(2)
+        s = QScrollArea(widgetResizable=True)
+        s.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        w.setMaximumWidth(640)  # szerokie linie źle się czyta i trudno w nie trafić
+        s.setAlignment(Qt.AlignHCenter)
+        s.setWidget(w)
+        s.viewport().setAutoFillBackground(False)
+        return s, v
+
+    def buduj_komendy(self):
+        s, v = self.przewijane()
+        v.addWidget(etyk('Click a command to try it.', "szary"))
+        for n, l in komendy.LISTA:
+            v.addWidget(etyk(n, "sekcja"))
+            for t in l:
+                b = guzik(t, lambda t=t: (self.strona(0), self.uslyszane(t)), "kom")
+                v.addWidget(b)
+        return s
+
+    # --- wspólne kontrolki ustawień -------------------------------------------------
+    def wybor_mik(self):
+        c = Lista()
+        c.setFocusPolicy(Qt.NoFocus)
+        c.addItems(['Windows default'] + self.lista_mik)
+        c.setCurrentText(self.ust["mikrofon"] or 'Windows default')
+        c.setMinimumWidth(60)
+
+        def zm(i):
+            self.ustaw("mikrofon", c.itemText(i) if i else "")
+            self.mik_ok = self.sluch.otworz_mikrofon()
+            self.podpowiedz()
+        c.activated.connect(zm)
+        return c
+
+    def lista(self, n, opcje):
+        """Lista wyboru: opcje to pary (wartość, opis). Kopie na innych stronach idą razem."""
+        c = Lista()
+        c.setFocusPolicy(Qt.NoFocus)
+        c.setMinimumWidth(60)
+        for w, o in opcje:
+            c.addItem(o, w)
+        c.setCurrentIndex(max(0, c.findData(self.ust[n])))
+
+        def zm(i):
+            self.ustaw(n, c.itemData(i))
+            for m, x in self.listy:
+                if m == n:
+                    x.setCurrentIndex(i)
+        c.activated.connect(zm)
+        self.listy.append((n, c))
+        return c
+
+    def wybor_glosu(self):
+        return self.lista("glos", list(glos.GLOSY.items()))
+
+    def wybor_wyj(self):
+        return self.lista("wyjscie", [("", 'Windows default output')] + [(x, x) for x in self.lista_wyj])
+
+    # --- agent AI (opcjonalny) --------------------------------------------------
+    def panel_zespolu(self, v):
+        v.addWidget(etyk('When a teammate is driving, the Fuel, Tires and Pit overlays show their data live. They need this app too, with this option on and the same password.', "szary", True))
+        v.addWidget(self.przel("zesp", info.OPISY["zesp"]))
+        w = QWidget()
+        h = QHBoxLayout(w)
+        h.setContentsMargins(0, 0, 0, 0)
+        p = self.p_zespol = QLineEdit(self.ust["zesp_haslo"])
+        p.setPlaceholderText(f'Team password, at least {druzyna.MIN_HASLO} characters')
+        p.setFocusPolicy(Qt.ClickFocus)
+
+        def zapisz():
+            self.ustaw("zesp_haslo", p.text().strip())
+            p.clearFocus()
+
+        def wymysl():
+            p.setText("-".join("".join(secrets.choice("abcdefghjkmnpqrstuwxyz23456789") for _ in range(4)) for _ in range(3)))
+            zapisz()
+        p.editingFinished.connect(zapisz)
+        h.addWidget(p, 1)
+        h.addWidget(guzik('Generate', wymysl))
+        v.addWidget(w)
+        self.l_zespol = etyk("", "szary", True)
+        v.addWidget(self.l_zespol)
+        v.addWidget(etyk('Data goes through public relay servers, encrypted with the password. Only share it with your team.', "szary", True))
+
+    def opis_zespolu(self):
+        u = self.ust
+        return "" if not u["zesp"] else f'Enter a password, at least {druzyna.MIN_HASLO} characters.' if len(u["zesp_haslo"]) < druzyna.MIN_HASLO else \
+            self.silnik.zespol.opis() or 'It will connect when you join a session.'
+
+    def panel_ai(self, v):
+        c = self.lista("ai", [("", 'Off'), ("claude", 'Claude on my subscription'),
+                              ("groq", 'Groq, free account'), ("ollama", 'Ollama on this computer')])
+        c.activated.connect(lambda _: self.zmiana_ai())
+        v.addWidget(c)
+
+        def grupa(opis):
+            w = QWidget()
+            g = QVBoxLayout(w)
+            g.setContentsMargins(0, 0, 0, 0)
+            g.setSpacing(6)
+            g.addWidget(etyk(opis, "szary", True))
+            v.addWidget(w)
+            return w, g
+        wyl, _ = grupa('The app runs without AI. All the regular commands, the spotter and the voice still work.')
+        cl, g = grupa('Uses Claude Code and your subscription limit. Install it once in PowerShell, then log in.')
+        g.addWidget(guzik('1. Copy the install command', self.kopiuj_instalacje))
+        g.addWidget(guzik('2. Log in', self.zaloguj_claude))
+        g.addWidget(guzik('3. Check', self.sprawdz_ai))
+        gr, g = grupa('Create an account, create a key, paste it here and click Save.')
+        g.addWidget(guzik('Open the key page', lambda: QDesktopServices.openUrl(QUrl(ai.KONTO))))
+        w = QWidget()
+        h = QHBoxLayout(w)
+        h.setContentsMargins(0, 0, 0, 0)
+        p = QLineEdit()
+        p.setEchoMode(QLineEdit.Password)
+        p.setPlaceholderText('Paste the key')
+        p.setFocusPolicy(Qt.ClickFocus)
+        h.addWidget(p, 1)
+        h.addWidget(guzik('Save', lambda: self.zapisz_klucz(p)))
+        p.returnPressed.connect(lambda: self.zapisz_klucz(p))
+        g.addWidget(w)
+        ol, g = grupa('Works without an account, but puts load on your computer while you race.')
+        g.addWidget(guzik('Find Ollama', self.sprawdz_ai))
+        l = etyk("", "szary", True)
+        v.addWidget(l)
+        self.ai_pola.append((l, {"": wyl, "claude": cl, "groq": gr, "ollama": ol}))
+        self.pokaz_ai()
+
+    def pokaz_ai(self, t=None):
+        if t is None:
+            t = {"groq": 'The key is saved.' if self.ust["ai_klucz"] else 'The key is missing.',
+                 "ollama": f"Model: {self.ust['ai_ollama']}" if self.ust["ai_ollama"] else ""}.get(self.ust["ai"], "")
+        for l, g in self.ai_pola:
+            l.setText(t)
+            l.setVisible(bool(t))
+            for k, w in g.items():
+                w.setVisible(k == self.ust["ai"])
+
+    def stan_ai(self, t):
+        self.pokaz_ai(t)
+
+    def zmiana_ai(self):
+        self.pokaz_ai()
+        self.silnik.rozgrzej_ai()
+
+    def kopiuj_instalacje(self):
+        QGuiApplication.clipboard().setText(ai.INSTALACJA)
+        self.stan_ai('Copied. Open PowerShell from the Start menu, paste it and press Enter.')
+
+    def zaloguj_claude(self):
+        if not ai.CLAUDE.program():
+            self.stan_ai("I can't find Claude Code. Install it first with step 1.")
+            return
+        try:
+            ai.CLAUDE.zaloguj()
+            self.stan_ai('Finish logging in in your browser, then click Check.')
+        except OSError as e:
+            self.stan_ai(f"Couldn't open the login: {e}")
+
+    def sprawdz_ai(self):
+        self.stan_ai('Checking…')
+
+        def praca():
+            if self.ust["ai"] == "ollama":
+                m = ai.Agent.ollama()
+                self.ustaw("ai_ollama", m[0] if m else "")
+                if not m:
+                    self.s_ai.emit("I can't find Ollama running.")
+                    return
+            elif self.ust["ai"] == "claude":
+                if not ai.CLAUDE.program():
+                    self.s_ai.emit("I can't find Claude Code. Install it first with step 1.")
+                    return
+                if not ai.CLAUDE.zalogowany():
+                    self.s_ai.emit("Claude Code is installed, but you're not logged in. Click step 2.")
+                    return
+            t0 = time.time()
+            b = ai.Agent(self.ust).sprawdz()
+            self.s_ai.emit({None: f'Working, answered in {silnik.ul(time.time() - t0)} s.',
+                            'wrong key': "This key doesn't work. Copy it again."}.get(b, f'Not working: {b}.'))
+            self.silnik.rozgrzej_ai()
+        threading.Thread(target=praca, daemon=True).start()
+
+    def zapisz_klucz(self, pole):
+        k = pole.text().strip()
+        pole.clear()
+        pole.clearFocus()
+        if k:
+            self.ustaw("ai_klucz", ai.ukryj(k))
+            self.sprawdz_ai()
+
+    def suwak(self, n, t, od, do, opis, dziel=1, d=None):
+        u = self.ust if d is None else d
+        w = QWidget()
+        g = QGridLayout(w)
+        g.setContentsMargins(0, 4, 0, 4)
+        g.setVerticalSpacing(5)
+        l = etyk(opis(u[n]), "szary")
+        g.addWidget(etyk(t), 0, 0)
+        g.addWidget(l, 0, 1, Qt.AlignRight)
+        s = Suwak(Qt.Horizontal)
+        s.setFocusPolicy(Qt.NoFocus)
+        zapis = QTimer(w, singleShot=True, interval=600, timeout=self.zapisz)  # także kliknięcie w tor suwaka
+        s.setObjectName(n)
+        s.setRange(int(od * dziel), int(do * dziel))
+        s.setValue(round(u[n] * dziel))
+
+        def zm(x):
+            u[n] = x / dziel if dziel > 1 else x
+            l.setText(opis(u[n]))
+            zapis.start()
+            if n == "zapas":  # ten sam suwak jest w trzech miejscach
+                for q in self.findChildren(QSlider, "zapas"):
+                    if q is not s and q.value() != x:
+                        q.setValue(x)
+            if d is not None:
+                self.okienka()
+            elif n == "krycie":
+                self.widocznosc()
+            elif n.startswith("rad_"):
+                self.radar.podglad(5)  # od razu widać, gdzie kreski trafią
+        s.valueChanged.connect(zm)
+        s.sliderReleased.connect(lambda: (self.zapisz(), n == "apka_skala" and self.skala_do_monitora()))
+        g.addWidget(s, 1, 0, 1, 2)
+        w.s, w.l = s, l
+        return w
+
+    def przel(self, n, t):
+        p = Przelacznik(t, self.ust[n], lambda v: self.ustaw(n, v))
+        if n == "ciagle":
+            p.toggled.connect(self.podpowiedz)
+        self.przelaczniki.append((n, p))
+        return p
+
+    def test_glosu(self):
+        self.mowa.mow(styl.PROBKA)
+
+    def przypisz(self, co="ptt"):
+        self.przyp_co = co
+        self.przypis = set()
+        self.przyp_start = True  # to, co już wciśnięte, ignorujemy
+        przycisk.ODCZYT.przypisywanie(True)
+        self.opis_ptt()
+
+    def opis_ptt(self):
+        t = ('Press a button now…' if self.przypis is not None and self.przyp_co == "ptt" else
+             przycisk.opis(self.ust["ptt"]).capitalize() + ' · change' if self.ust["ptt"] else 'Assign a button')
+        for b in self.b_ptt:
+            b.setText(t)
+        for co, b in self.b_bind:
+            p = self.ust["bindy"].get(co)
+            b.setText('Press…' if self.przypis is not None and self.przyp_co == co else
+                      przycisk.opis(p).capitalize() if p else 'Assign')
+
+    def wiersz_bind(self, co, opis):
+        w = QWidget()
+        h = QHBoxLayout(w)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.addWidget(etyk(opis), 1)
+        b = guzik("", lambda: self.przypisz(co), "maly")
+        b.setMinimumWidth(96)
+        b.setToolTip('Press Esc while assigning to remove the button')
+        h.addWidget(b)
+        self.b_bind.append((co, b))
+        return w
+
+    # --- ustawienia ----------------------------------------------------------
+    @staticmethod
+    def zaznacz(guziki, ktory, baza):
+        for k, b in guziki.items():
+            n = baza + "_wl" * (k == ktory)
+            if b.objectName() != n:
+                b.setObjectName(n)
+                b.style().unpolish(b)
+                b.style().polish(b)
+
+    def strona_ustawien(self, srodek):
+        """Menu z lewej: ustawienia ogólne, a pod nimi każdy widget osobno. Z prawej tylko wybrana rzecz."""
+        w, m = QWidget(), QWidget()
+        h, v, g = QHBoxLayout(w), QVBoxLayout(m), {}
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(14)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(1)
+        m.setFixedWidth(176)
+        for tyt, l in (('General', KATEGORIE), ('Widgets', [(n, t) for n, t in panele.NAZWY.items() if n != "trener"])):
+            v.addWidget(etyk(tyt, "sekcja"))
+            for k, t in l:
+                g[k] = b = guzik(t, lambda k=k: QTimer.singleShot(0, lambda: self.wybierz_ust(k)), "nawi")
+                b.setFixedHeight(25)
+                v.addWidget(b)
+        v.addStretch()
+        h.addWidget(m)
+        h.addLayout(srodek, 1)
+        for i in range(srodek.count()):
+            if isinstance(srodek.itemAt(i).widget(), QScrollArea):
+                srodek.itemAt(i).widget().setAlignment(Qt.AlignLeft)
+        return w, g
+
+    def wybierz_ust(self, k):
+        if k in PANELE:
+            self.ustawienia_panelu(k)
+        else:
+            self.kategoria = k
+            for n, w in self.kat_w.items():
+                w.setVisible(n == k)
+            self.zaznacz(self.kat_g, k, "nawi")
+            self.kat_s.verticalScrollBar().setValue(0)
+            self.strona(2)
+
+    @staticmethod
+    def podziel(v, nazwy):
+        """Układa zbudowaną listę w grupy według nagłówków. nazwy: nagłówek -> grupa. Zwraca {grupa: kontrolka}."""
+        rzeczy, gr, ile, akt = [], {}, {}, None
+        while v.count():
+            rzeczy.append(v.takeAt(0))
+        for x in rzeczy:
+            w = x.widget()
+            if w is None:  # odstępy między sekcjami nie są już potrzebne
+                continue
+            if w.objectName() == "sekcja":
+                akt = nazwy.get(w.text(), w.text())
+                ile.setdefault(akt, []).append(w)
+            k = w.property("grupa") or akt
+            if k not in gr:
+                gr[k] = QWidget(objectName="przew")
+                l = QVBoxLayout(gr[k])
+                l.setContentsMargins(0, 0, 0, 0)
+                l.setSpacing(v.spacing())
+            gr[k].layout().addWidget(w)
+        for l in ile.values():
+            if len(l) == 1:
+                l[0].hide()  # nazwa jest już na zakładce
+        for w in gr.values():
+            v.addWidget(w)
+        v.addStretch()
+        return gr
+
+    def buduj_ustawienia(self):
+        self.przelaczniki, self.b_ptt, self.b_bind, self.ai_pola = [], [], [], []
+        s, v = self.przewijane()
+        v.setSpacing(5)
+        v.addWidget(etyk('Voice', "sekcja"))
+        v.addWidget(etyk('Push-to-talk button', "szary"))
+        b = guzik("", self.przypisz)
+        self.b_ptt.append(b)
+        v.addWidget(b)
+        v.addWidget(etyk('Microphone', "szary"))
+        self.mik1 = self.wybor_mik()
+        v.addWidget(self.mik1)
+        v.addWidget(self.przel("dokladny", 'Accurate recognition (1 GB RAM)'))
+        self.przelaczniki[-1][1].toggled.connect(lambda: threading.Thread(target=self.sluch.wczytaj_dokladny, daemon=True).start())
+        v.addWidget(self.przel("ciagle", 'Listen for the word “engineer”'))
+        self.przelaczniki[-1][1].toggled.connect(lambda x: x and threading.Thread(target=self.sluch.wczytaj_prosty, daemon=True).start())
+        v.addWidget(self.suwak("glosnosc", 'Volume', 0, 100, lambda x: f"{x:.0f}%"))
+        v.addWidget(self.suwak("tempo", 'Speaking speed', -4, 8, lambda x: f"{x:+.0f}"))
+        v.addWidget(etyk('Engineer voice', "szary"))
+        v.addWidget(self.wybor_glosu())
+        v.addWidget(etyk('Headphones or speakers', "szary"))
+        v.addWidget(self.wybor_wyj())
+        v.addWidget(guzik('Test voice', self.test_glosu))
+        v.addWidget(etyk('Engineer', "sekcja"))
+        self.rozmownosc(v)
+        v.addWidget(self.przel("auto_paliwo", 'Set fuel automatically'))
+        v.addWidget(self.suwak("zapas", 'Fuel margin at the finish', 0, 1, lambda x: ("0" if x == 0 else "1" if x == 1 else silnik.ul(x)) + ' laps', 5))
+        v.addWidget(etyk("Spotter", "sekcja"))
+        v.addWidget(self.przel("spotter", 'Spotter on'))
+        v.addWidget(etyk("Works like the iRacing spotter, with more information. Turn the sim's own spotter off in its sound settings, or both will talk.", "szary", True))
+        v.addWidget(etyk(info.OPISY["sp_glos"], "szary"))
+        v.addWidget(self.lista("sp_glos", [("", 'Same as the engineer')] + list(glos.GLOSY.items())))
+        v.addWidget(self.przel("sp_radio", info.OPISY["sp_radio"]))
+        v.addWidget(guzik('Listen to the spotter', lambda: self.mowa.mow(glos.Sp('Car left. All clear. Wreck ahead, 300 meters. 10 minutes to go.'))))
+        v.addWidget(etyk('Cars alongside', "sekcja"))
+        v.addWidget(self.przel("sp_jedno", info.OPISY["sp_jedno"]))
+        v.addWidget(self.przel("sp_rzad", info.OPISY["sp_rzad"]))
+        v.addWidget(self.przel("sp_przod", info.OPISY["sp_przod"]))
+        v.addWidget(self.przel("sp_nadal", info.OPISY["sp_nadal"]))
+        v.addWidget(etyk('What it calls', "sekcja"))
+        for k in info.TEMATY:
+            v.addWidget(self.przel(k, info.OPISY[k]))
+        v.addWidget(etyk('On-screen spotter', "sekcja"))
+        v.addWidget(etyk("When a car is alongside, two black tracks appear at the sides. The orange bar on that car's side sits at the top when it's ahead of you, in the middle when it's level and at the bottom when it's behind.", "szary", True))
+        p = self.przel("rad", info.OPISY["rad"])
+        p.toggled.connect(lambda _: self.radar.uloz())
+        v.addWidget(p)
+        v.addWidget(guzik('Show a preview', lambda: self.radar.podglad(12)))
+        for k, op in (("rad_ekran", radar.ekrany()), ("rad_tylko", info.WYBORY["rad_tylko"])):
+            v.addWidget(etyk(info.OPISY[k], "szary"))
+            c = self.lista(k, op)
+            c.activated.connect(lambda _, k=k: self.radar.podglad(6) if k == "rad_ekran" else None)
+            v.addWidget(c)
+        for k, a, b, jedn in (("rad_odstep", 5, 48, "%"), ("rad_pion", 15, 85, "%"), ("rad_wys", 10, 80, "%"),
+                              ("rad_szer", 4, 40, " px"), ("rad_moc", 20, 100, "%"), ("rad_zasieg", 4, 12, " m")):
+            v.addWidget(self.suwak(k, info.OPISY[k], a, b, lambda x, j=jedn: f"{x:.0f}{j}"))
+        v.addWidget(etyk('Pit stop', "sekcja"))
+        v.addWidget(self.przel("pit_licz", info.OPISY["pit_licz"]))
+        v.addWidget(self.suwak("pit_start", info.OPISY["pit_start"], 3, 10, lambda x: f"{x:.0f}"))
+        for k in ("pit_ustaw", "pit_gotowe", "pit_jazda", "pit_wjazd", "pit_limiter"):
+            v.addWidget(self.przel(k, info.OPISY[k]))
+        v.addWidget(etyk('Strategy', "sekcja"))
+        for k in ("tak_ryw", "tak_deszcz"):
+            v.addWidget(self.przel(k, info.OPISY[k]))
+        v.addWidget(etyk("Say “mark that” and the app saves the moment in Race Control and in a file for protests (the znaczniki folder next to the app's settings).", "szary", True))
+        v.addWidget(etyk('Penalties', "sekcja"))
+        v.addWidget(self.przel("kary", info.OPISY["kary"]))
+        v.addWidget(self.przel("kary_kasuj", info.OPISY["kary_kasuj"]))
+        v.addWidget(etyk('Team data', "sekcja"))
+        self.panel_zespolu(v)
+        v.addWidget(etyk('AI agent', "sekcja"))
+        self.panel_ai(v)
+        v.addWidget(etyk('Wheel buttons and keys', "sekcja"))
+        for co, o in BINDY:
+            v.addWidget(self.wiersz_bind(co, o))
+        v.addWidget(etyk('Overlay in iRacing', "sekcja"))
+        v.addWidget(etyk('Put the window and the overlays where you want them in the sim, then turn overlay mode on. They stay on top of the sim and ignore the mouse. iRacing has to run in a borderless window, not in full screen.', "szary", True))
+        v.addWidget(etyk(info.OPISY["motyw"], "szary"))
+        c = self.lista("motyw", info.WYBORY["motyw"])
+        c.activated.connect(lambda _: (self.okienka(), self.radar.uloz()))
+        v.addWidget(c)
+        v.addWidget(etyk('Compact changes the Standings, Relative, Weather and Fuel overlays and the spotter bars. Other overlays and this window look the same as in Classic.', "szary", True))
+        v.addWidget(self.przel("ukl_osobny", info.OPISY["ukl_osobny"]))
+        v.addWidget(etyk('Every move and resize is saved for where you are: one layout for driving, another for replay and menus.', "szary", True))
+        p = self.przel("over_auto", info.OPISY["over_auto"])
+        p.toggled.connect(lambda _: self.okienka())
+        v.addWidget(p)
+        v.addWidget(etyk('When you leave a session the overlays disappear, and they come back in the same places next time.', "szary", True))
+        v.addWidget(self.guzik_ustaw())
+        v.addWidget(self.przel("bez_glownego", 'Only the widgets in overlay mode'))
+        v.addWidget(self.przel("tylko_tor", 'Overlays only while driving'))
+        v.addWidget(guzik('Turn overlay on', lambda: self.overlay(True)))
+        v.addWidget(etyk('Turn it off with Ctrl+Shift+O, an assigned button, or by clicking the app icon next to the clock.', "szary", True))
+        v.addWidget(etyk('Window', "sekcja"))
+        p = self.przel("na_wierzchu", 'Always on top')
+        p.toggled.connect(lambda t: (self.flagi(), self.show()))
+        v.addWidget(p)
+        v.addWidget(self.suwak("apka_skala", 'App size', 60, 150, lambda x: f"{x:.0f}%"))
+        v.addWidget(etyk('100% is the size matched to your screen resolution.', "szary", True))
+        v.addWidget(self.suwak("krycie", 'Opacity', 40, 100, lambda x: f"{x:.0f}%"))
+        self.p_demo = Przelacznik('Demo mode (simulated race)', False, self.nowy_silnik)
+        v.addWidget(self.p_demo)
+        v.addWidget(guzik('Show the tour', lambda: self.strona(3)))
+        v.addWidget(etyk('Language', "sekcja"))
+        self.c_jez = Lista()
+        self.c_jez.setFocusPolicy(Qt.NoFocus)
+        for k, t in jezyk.JEZYKI:
+            self.c_jez.addItem(t, k)
+        self.c_jez.setCurrentIndex(self.c_jez.findData(JEZYK))
+        self.c_jez.activated.connect(lambda _: self.zmien_jezyk(self.c_jez.currentData()))
+        v.addWidget(self.c_jez)
+        v.addWidget(etyk('The app restarts after you change it.', "szary", True))
+        v.addWidget(etyk('Updates', "sekcja"))
+        self.l_akt, self.l_nowe = etyk("", "", True), etyk("", "szary", True)
+        v.addWidget(self.l_akt)
+        v.addWidget(self.l_nowe)
+        self.b_inst = guzik('Update and restart', self.wgraj_akt, "glowny", True)
+        v.addWidget(self.b_inst)
+        self.b_spr = guzik('Check now', lambda: self.akt.sprawdz())
+        v.addWidget(self.b_spr)
+        v.addWidget(self.przel("akt", 'Notify me about new versions'))
+        self.kat_w, self.kat_s = self.podziel(v, SEKCJE_OG), s
+        srodek = QVBoxLayout()
+        srodek.addWidget(s)
+        w, self.kat_g = self.strona_ustawien(srodek)
+        self.kategoria = "glos"
+        for n, x in self.kat_w.items():
+            x.setVisible(n == "glos")
+        self.zaznacz(self.kat_g, "glos", "nawi")
+        return w
+
+    # --- oprowadzanie ------------------------------------------------------------
+    def buduj_start(self):
+        w = QWidget()
+        z = QVBoxLayout(w)
+        z.setContentsMargins((W0 - 28 - 460) // 2, 10, (W0 - 28 - 460) // 2, 10)
+        z.setSpacing(10)
+        self.kr = QStackedWidget()
+        z.addWidget(self.kr, 1)
+
+        def krok(tyt, opis):
+            f = QWidget()
+            v = QVBoxLayout(f)
+            v.setContentsMargins(0, 6, 0, 0)
+            v.setSpacing(10)
+            v.addWidget(etyk(tyt, "tytul", True))
+            o = etyk(opis, "", True)
+            v.addWidget(o)
+            self.kr.addWidget(f)
+            return v, o
+
+        def funkcja(v, t, o):
+            f = QFrame(objectName="panel")
+            x = QVBoxLayout(f)
+            x.setContentsMargins(12, 8, 12, 9)
+            x.setSpacing(1)
+            l = etyk(t)
+            l.setStyleSheet("font-weight:600")
+            x.addWidget(l)
+            x.addWidget(etyk(o, "szary", True))
+            v.addWidget(f)
+
+        v, _ = krok("Hi, I'm your engineer", 'You talk to me in plain English, and I watch the race.')
+        funkcja(v, "Pit stop", 'I set fuel, tires, tearoff and repairs')
+        funkcja(v, 'Strategy', 'I work out fuel usage, stints and stops to the finish')
+        funkcja(v, 'On track', 'I call gaps, cars alongside, flags and weather')
+        v.addStretch()
+
+        v, _ = krok('Choose your microphone', 'Say something. The bars should move.')
+        self.mik2 = self.wybor_mik()
+        v.addWidget(self.mik2)
+        f = QFrame(objectName="panel")
+        f.setFixedHeight(64)
+        h = QHBoxLayout(f)
+        self.fala2 = Fala(24, 240)
+        self.fala2.kolor = ZOLTY
+        h.addWidget(self.fala2, 0, Qt.AlignCenter)
+        v.addWidget(f)
+        v.addWidget(etyk('Not moving? Pick another microphone, or check that Windows lets apps use it.', "szary", True))
+        v.addWidget(guzik('Open microphone permissions', lambda: self.system("privacy-microphone")))
+        v.addStretch()
+
+        v, _ = krok('Push-to-talk button', 'Click below, then press a button on your wheel or a key.')
+        b = guzik("", self.przypisz)
+        b.setMinimumHeight(46)
+        self.b_ptt.append(b)
+        v.addWidget(b)
+        v.addWidget(etyk("While driving, hold it, say a command and release. Pick a button you don't use in iRacing.", "szary", True))
+        v.addSpacing(6)
+        v.addWidget(etyk('You can also set these now:', "szary"))
+        for co, o in (BINDY[0], BINDY[2]):
+            v.addWidget(self.wiersz_bind(co, o))
+        v.addStretch()
+
+        v, _ = krok('Engineer voice', 'Choose a voice and your headphones, then click test.')
+        v.addWidget(self.wybor_glosu())
+        v.addWidget(self.wybor_wyj())
+        v.addWidget(guzik('Test voice', self.test_glosu))
+        self.s_gl = self.suwak("glosnosc", 'Volume', 0, 100, lambda x: f"{x:.0f}%")
+        v.addWidget(self.s_gl)
+        self.l_glos = etyk("", "szary", True)
+        v.addWidget(self.l_glos)
+        v.addStretch()
+
+        v, _ = krok('What should I call out on my own?', 'You can change this in the settings.')
+        v.addWidget(self.przel("spotter", 'Car left / car right'))
+        self.rozmownosc(v)
+        v.addWidget(self.przel("auto_paliwo", 'Set fuel when I come in'))
+        v.addWidget(self.przel("trener", 'Coach: where I lose time'))
+        v.addWidget(self.suwak("zapas", 'Fuel margin at the finish', 0, 1, lambda x: ("0" if x == 0 else "1" if x == 1 else silnik.ul(x)) + ' laps', 5))
+        v.addWidget(etyk("If you keep my spotter on, turn off the one in iRacing. Otherwise we'll talk over each other.", "szary", True))
+        v.addStretch()
+
+        v, self.k_opis = krok("Let's try it", "")
+        f = QFrame(objectName="panel")
+        x = QVBoxLayout(f)
+        x.setContentsMargins(12, 12, 12, 12)
+        self.k_wynik = etyk("", "", True)
+        self.k_wynik.setAlignment(Qt.AlignTop)
+        self.k_wynik.setMinimumHeight(110)
+        x.addWidget(self.k_wynik)
+        v.addWidget(f)
+        self.b_pon = guzik('Download again', lambda: self.sluch.wczytaj())
+        v.addWidget(self.b_pon)
+        v.addStretch()
+
+        v, _ = krok('AI agent', 'Optional. Understands casual phrasing and chats about the race.')
+        self.panel_ai(v)
+        v.addStretch()
+
+        v, _ = krok('All set', "You'll use these commands the most:")
+        for t in ('fuel to the end', 'change tires and fill the tank', 'when should I pit',
+                  'gaps', 'when will my rivals pit', 'average fuel usage'):
+            v.addWidget(etyk(f'“{t}”'))
+        v.addWidget(etyk('The icon at the top opens the full list. Relative, Standings and the Track Map are in the tabs, and in the settings you can turn them into overlays.', "szary", True))
+        v.addStretch()
+
+        h = QHBoxLayout()
+        self.b_wst = guzik('Back', self.cofnij, "link")
+        self.l_kr = etyk("", "szary")
+        self.b_dal = guzik('Next', self.dalej, "glowny")
+        self.b_dal.setMinimumWidth(96)
+        h.addWidget(self.b_wst)
+        h.addStretch()
+        h.addWidget(self.l_kr)
+        h.addStretch()
+        h.addWidget(self.b_dal)
+        z.addLayout(h)
+        self.opis_ptt()
+        self.odswiez_glos()
+        return w
+
+    @staticmethod
+    def system(co):
+        QDesktopServices.openUrl(QUrl("ms-settings:" + co))
+
+    def odswiez_glos(self):
+        self.l_glos.setText("" if self.glos_pl is None else 'The voice works without internet.' if self.glos_pl else
+                            "The voice isn't working. Reinstall the app.")
+
+    def opis_proby(self):
+        s, u = self.model
+        self.b_pon.setVisible(s == "blad")
+        jak = f"Hold {przycisk.opis(self.ust['ptt'])} and say" if self.ust["ptt"] else \
+            'Go back and assign a button, or click Next. Try this command:'
+        self.k_opis.setText(
+            f'{jak} “how much fuel do I have”. This is a simulated race.' if s in ("gotowy", "pobieram2", "blad2") else
+            'The English speech download failed. Check your internet connection.' if s == "blad" else
+            f'Downloading English speech, just this once: {u * 100:.0f}%' if s == "pobieram" else
+            'Getting speech recognition ready…')
+
+    def cofnij(self):
+        self.krok -= 2
+        self.dalej()
+
+    def dalej(self):
+        self.krok += 1
+        if self.krok >= self.kr.count():
+            self.ustaw("poznany", True)
+            self.okienka()
+            self.mik1.setCurrentText(self.mik2.currentText())
+            self.probuje = False
+            self.strona(0)
+            self.podpowiedz()
+            return
+        self.kr.setCurrentIndex(self.krok)
+        self.l_kr.setText(f'{self.krok + 1} of {self.kr.count()}')
+        self.b_wst.setVisible(self.krok > 0)
+        self.b_dal.setText("Let's go" if self.krok == self.kr.count() - 1 else 'Next')
+        if self.przypis is not None:
+            self.przypis = None
+            przycisk.ODCZYT.przypisywanie(False)
+        self.opis_ptt()
+        proba = self.krok == 5
+        if proba != self.probuje:
+            self.probuje = proba
+            self.nowy_silnik(proba or self.p_demo.isChecked())
+            self.k_wynik.setText('The answer will show up here.')
+        if proba:
+            self.opis_proby()
+
+    # --- zegary -----------------------------------------------------------------
+    def co20(self):
+        self.bicie = time.monotonic()
+        o = przycisk.ODCZYT
+        if self.przypis is not None:
+            teraz = o.pelny
+            if teraz is None:  # wątek jeszcze nie sprawdził wszystkich przycisków
+                return
+            if self.przyp_start:
+                self.przypis, self.przyp_start = set(teraz), False
+            nowe = teraz - self.przypis
+            self.przypis &= teraz
+            if nowe:
+                p, co, b = list(sorted(nowe)[0]), self.przyp_co, self.ust["bindy"]
+                if p == ["kbd", 0x1B, 0]:
+                    b.pop(co, None)  # Esc: usuwa skrót, a przycisk do mówienia zostawia
+                else:
+                    # Jeden przycisk = jedna funkcja
+                    self.ust["bindy"] = b = {k: v for k, v in b.items() if v != p}
+                    if co != "ptt" and self.ust["ptt"] == p:
+                        self.ust["ptt"] = None
+                    if co == "ptt":
+                        self.ust["ptt"] = p
+                    else:
+                        b[co] = p
+                self.zapisz()
+                self.przypis = None
+                o.przypisywanie(False)
+                self.blok = True  # ten sam nacisk nie ma od razu niczego uruchomić
+                self.opis_ptt()
+                self.podpowiedz()
+            return
+        ptt, b = tuple(self.ust["ptt"] or ()), self.ust["bindy"]
+        o.obserwuj([ptt, *b.values()])
+        wc = o.wez()
+        w = ptt in wc
+        teraz = {co for co, p in b.items() if tuple(p) in wc}
+        if przycisk.OVERLAY in wc:
+            teraz.add("overlay")
+        if self.blok:
+            self.blok = w or bool(teraz)
+            self.wcis = teraz
+            return
+        nowe, self.wcis = teraz - self.wcis, teraz
+        for co in nowe:
+            self.bind(co)
+        if w != self.sluch.ptt:
+            self.sluch.ptt = w
+            if w:
+                self.mowa.stop()
+                self.czas_odp.stop()
+                self.rozmowa("", 'Listening…')
+            elif self.model[0] not in ("gotowy", "pobieram2", "blad2") or not self.mik_ok:
+                self.podpowiedz()
+            else:
+                self.rozmowa("", 'One moment…', 8000)
+        self.licz = getattr(self, "licz", 0) + 1
+        if self.licz % 4 == 0:
+            self.fala.kolor = ZOLTY if w else SZARY
+            self.fala.dodaj(self.sluch.poziom if w or self.ust["ciagle"] else 0)
+            if self.st.currentIndex() == 3 and self.krok == 1:
+                self.fala2.dodaj(self.sluch.poziom)
+
+    def co300(self):
+        self.tyk = getattr(self, "tyk", 0) + 1
+        self.pilnuj_sesji()
+        if self.tyk % 5 == 0:
+            self.na_wierzch()
+            self.widocznosc()
+            if self.chwyt is None and QApplication.mouseButtons() == Qt.NoButton:
+                self.skala_do_monitora()
+            self.radar.uloz()  # także po zmianie rozdzielczości i po końcu podglądu
+        if self.chwyt is not None and przycisk.WIN and not przycisk.mysz_trzyma():
+            self.pusc()
+        if juz_dziala.zdarzenie and sygnal():  # ktoś kliknął ikonę programu drugi raz
+            self.pokaz_mnie()
+        if self.ust["trener"] != self.tr_byl:  # przestawiony głosem albo przyciskiem
+            self.tr_byl = self.ust["trener"]
+            self.zapisz()
+        for n, p in self.przelaczniki + self.prz_panel:  # część można zmienić głosem lub na innej stronie
+            if p.isChecked() != self.ust[n]:
+                p.setChecked(self.ust[n])
+        for n, c in self.listy:
+            if n == "rozmowa" and c.currentData() != self.ust[n]:
+                c.setCurrentIndex(c.findData(self.ust[n]))
+        self.l_zespol.setText(self.opis_zespolu())
+        if self.sesja and any(self.ust["panele"][n]["okno"] and self.pora(n) != bool(self.okno.get(n)) for n in ("kontrola", "szkody")):
+            self.okienka()
+        self.pozycje.demo = self.demo_pozycje if self.udawany else None
+        self.pozycje.chce(bool(self.zywe_mapy()) and self.sesja)
+        self.uklad()
+        dane = self.dane_okienek()
+        widac = self.krycie_okienek() > 0
+        for n, o in self.okno.items():
+            if o:
+                if widac:  # ukryte okienka nie muszą się malować
+                    o.ustaw(dane)
+                self.tryb_okienka(n, o)
+                o.pilnuj()
+        if not self.widac_okno():  # zminimalizowane: nie ma po co liczyć i malować
+            return
+        i = self.st.currentIndex()
+        if i:
+            if STR_PANEL <= i < STR_UST:
+                n = PANELE[i - STR_PANEL]
+                self.stan_l.setText('Exit: Ctrl+Shift+O' if time.monotonic() < self.wskazowka else "")
+                self.panel[n].ustaw(self.silnik.stan)
+                self.dopasuj()
+            else:
+                self.stan_l.setText('Settings' if i == STR_UST else "")
+            return
+        if time.monotonic() < self.wskazowka:
+            self.stan_l.setText('Exit: Ctrl+Shift+O')
+        s, u = self.silnik.stan, lambda x, n=1: silnik.ul(x, n).replace(",", ".")  # na ekranie kropka, jak w grze
+        ok = "postoje" in s
+        if time.monotonic() >= self.wskazowka:
+            self.stan_l.setText(("Demo" if self.udawany else 'Connected') if ok else 'Waiting for iRacing')
+        styl_k = f"font-size:{round(10 * SK[0])}px; color:{ZIEL if ok else SZARY}"
+        if styl_k != getattr(self, "kropka_styl", None):  # styl ustawiany co 200 ms kosztuje, a zmienia się rzadko
+            self.kropka_styl = styl_k
+            self.kropka.setStyleSheet(styl_k)
+        self.deska.ustaw(s, ok)
+        if not self.ust["overlay"]:
+            for p in self.podglady:
+                p.ustaw(s)
+        for b, bit in self.kola:
+            wl = bool(ok and s["opony_pit"] & bit)
+            if b.wl != wl:
+                b.wl = wl
+                b.update()
+        self.tank.setText("" if not ok else 'No fuel' if s["tankowanie"] is None else
+                          f"Add {s['tankowanie']:.0f} L")
+        if not ok:
+            self.pal.setText('FUEL')
+            self.pal2.setText("")
+            self.pal3.setText("")
+            self.pasek.ustaw(0, 0, 0)
+            self.pog.setText("")
+            return
+        sp, cel, st = s["na_okr"], s["do_konca"], s["starczy"]
+        self.pal.setText(f"FUEL  {u(s['paliwo'])} L")
+        self.pal2.setText(f'for {u(st)} laps' if st else "")
+        self.pasek.ustaw(st or 0, cel or (s["bak"] / sp if sp else 0), s["bak"] / sp if sp and cel else 0)
+        cz = [f'{u(sp, 2)} L per lap' if sp else 'Measuring fuel usage']
+        if s["postoje"] is not None:
+            cz.append(f"{s['postoje']} {silnik.odm(s['postoje'], 'stop', 'stops', 'stops')}")
+        if s["stint"] is not None:
+            cz.append(f"stint {s['stint']}")
+        self.pal3.setText("  ·  ".join(cz))
+        self.pog.setText("  ·  ".join(
+            ([f'{u(cel)} laps to go'] if cel is not None else []) + [f"Track {s['tor']:.0f}°"]
+            + [f"rain {s['deszcz'] * 100:.0f}%" if s["deszcz"] > .01 else 'no rain']))
+
+
+def juz_dziala():
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateEventW.restype = k.CreateMutexW.restype = ctypes.c_void_p
+    # Drugie uruchomienie daje przez to zdarzenie znak działającemu oknu
+    juz_dziala.zdarzenie = k.CreateEventW(None, False, False, "iRacingInzynierPokaz")
+    k.CloseHandle.argtypes = [ctypes.c_void_p]
+    do = time.monotonic() + (10 if os.environ.pop("INZYNIER_PONOWNIE", "") else 0)
+    while True:
+        juz_dziala.mutex = k.CreateMutexW(None, False, "iRacingInzynierOkno")
+        b = ctypes.get_last_error()
+        if b != 183 or time.monotonic() > do:
+            break
+        k.CloseHandle(juz_dziala.mutex)  # po aktualizacji stara wersja jeszcze się zamyka
+        time.sleep(.2)
+    if not juz_dziala.mutex and b == 5:  # działa już kopia uruchomiona jako administrator
+        ctypes.windll.user32.MessageBoxW(None, 'The app is already running. Leave overlay mode with Ctrl+Shift+O.',
+                                         'iRacing Engineer', 0x40)
+        return True
+    if b != 183:
+        return False
+    k.SetEvent(ctypes.c_void_p(juz_dziala.zdarzenie))
+    return True
+
+
+juz_dziala.zdarzenie = None
+
+
+def sygnal():
+    import ctypes
+    return ctypes.windll.kernel32.WaitForSingleObject(ctypes.c_void_p(juz_dziala.zdarzenie), 0) == 0
+
+
+def ustap_grze():
+    """Gdy brakuje procesora, pierwszeństwo ma gra."""
+    if sys.platform == "win32":
+        import ctypes
+        k = ctypes.WinDLL("kernel32")
+        k.GetCurrentProcess.restype = ctypes.c_void_p
+        k.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        k.SetPriorityClass(k.GetCurrentProcess(), 0x4000)
+
+
+def main():
+    if juz_dziala():
+        return
+    ustap_grze()
+    app = QApplication(sys.argv)
+    app.setStyle("Fusion")
+    panele.wczytaj_czcionki()
+    app.setStyleSheet(STYL)
+    o = Okno()
+    o.show()
+    app.exec()
+    ai.CLAUDE.stop()
+    os._exit(0)  # wątki dźwięku nie mogą przytrzymać procesu
+
+
+if __name__ == "__main__":
+    main()
