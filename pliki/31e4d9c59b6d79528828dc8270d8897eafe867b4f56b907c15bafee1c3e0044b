@@ -1,0 +1,2233 @@
+"""Panele w stylu nakładek: Relative, Klasyfikacja, Mapa, Strategia, Pogoda, Trener.
+Każdy rysuje się tak samo w zakładce głównego okna i jako osobne okienko.
+Tu są też wspólne kolory i czcionki całego programu."""
+import glob
+import math
+import os
+import re
+import time
+import traceback
+from functools import lru_cache
+
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtWidgets import QWidget
+
+import info
+import motyw
+import opcje
+import nadwozia
+import przycisk
+
+# Tło i napisy
+TLO, TLO_G, RAMKA, PANEL, PANEL2, PASEK = "#1e1e25", "#333339", "#4b4b53", "#2c2c33", "#3d3d45", "#28282f"
+TXT, SZARY, ZOLTY, ZOLTE_TLO = "#f2f2f3", "#a3a3a9", "#ffcc00", "#3f3717"
+MGLA, MGLA2 = "#0effffff", "#24ffffff"  # półprzezroczyste pola i kreski, jak w iRacing
+AKC, AKC2 = "#0b5cd6", "#4c97ff"  # główny niebieski: wypełnienia i jaśniejszy do kresek
+# Kolory statystyk, wszędzie w tym samym znaczeniu
+FIOLET = "#bd7bff"  # najszybsze okrążenie sesji
+ZIEL = "#34d673"    # poprawa, rekord własny, luka zmienia się na twoją korzyść
+CZERW = "#ff5f5f"   # strata, luka zmienia się na niekorzyść, auto o okrążenie przed tobą
+NIEB = "#5cabff"    # auto dublowane, niebieska flaga
+KOL_CZASU = {"fiolet": FIOLET, "zielony": ZIEL}
+# flaga -> (tło paska, napis, tekst)
+FLAGI = {"zielona": ("#1f9d24", "#ffffff", ""), "zolta": ("#f2c200", "#1a1600", 'Yellow flag'),
+         "niebieska": ("#0b5cd6", "#ffffff", 'Blue flag'), "biala": ("#eef0f6", "#1a1a1f", 'Last lap'),
+         "szachownica": ("#eef0f6", "#1a1a1f", 'Checkered'), "czarna": ("#08080c", "#ffffff", 'Black flag'),
+         "czerwona": ("#c9242b", "#ffffff", 'Red flag')}
+NAZWY = {"relative": "Relative", "wyniki": 'Standings', "strategia": 'Fuel', "trener": 'Coach', "kontrola": "Race Control"}
+# klucz -> (nagłówek, opis w ustawieniach, szerokość, do prawej)
+KOL = {
+    "poz": ("", 'Position', 24, 2), "nr": ('No.', 'Car number', 48, 1), "kier": ('Driver', 'Driver', 118, 0),
+    "lic": ("SR", 'License and Safety Rating', 54, 2), "ir": ("iR", "iRating", 42, 2),
+    "zm": ("iR ±", 'iRating change (estimate)', 40, 1), "gap": ('Gap', 'Gap to the leader', 58, 1),
+    "int": ('Int.', 'Interval to the car ahead', 58, 1), "luka": ('Rel.', 'Time to you on track', 58, 1),
+    "ost": ('Last', 'Last lap', 72, 1), "naj": ('Best', 'Best lap', 72, 1),
+    "okr": ('Lap', 'Lap number', 32, 1), "stint": ("Stint", 'Laps into the stint', 36, 1),
+    "opona": ('Tires', 'Tires: dry or wet', 40, 2), "zjazd": ('Pit', 'Laps until the pit stop', 46, 1),
+    "t_aleja": ('Lane', 'Time in pit lane', 50, 1), "t_boks": ('Box', 'Time stopped in the pit stall', 50, 1)}
+DOMYSLNE = {
+    "relative": {"zakladka": True, "okno": False, "skala": 100, "tlo": 92, "poz": None, "ile": 4, "ikony": True, "zm_ramka": True, "zm_pokaz": True,
+                 "pelne": False, "kol": ["poz", "nr", "kier", "lic", "ir", "luka"]},
+    "wyniki": {"zakladka": True, "okno": False, "skala": 100, "tlo": 92, "poz": None, "ile": 12, "ile_ja": 4, "ile_in": 4, "ikony": True, "zm_ramka": True, "zm_pokaz": True,
+               "pelne": False, "wszystkie": False,
+               "kol": ["poz", "nr", "kier", "lic", "ir", "gap", "int", "stint", "opona", "zjazd", "t_aleja", "t_boks"], "kol_v": 2},
+    "strategia": {"zakladka": True, "okno": False, "skala": 100, "tlo": 92, "poz": None, "uklad": "pelny", "stan": True, "zuz": True, "prog": True, "zasieg": True,
+                  "kafle": ["dolej", "wiecej", "zjazd"], "pola": ["okr", "paliwo", "starczy", "dolej", "wiecej", "zjazd"], "pasek": True, "stinty": True},
+    "trener": {"zakladka": True, "okno": False, "skala": 100, "tlo": 92, "poz": None, "ile": 6},
+    "kontrola": {"zakladka": True, "zak_v": 1, "okno": True, "skala": 100, "tlo": 92, "poz": None, "kiedy": "poza", "kiedy_v": 1, "przed": 6, "poza": True,
+                 "podpis": "nr", "obrot": 0, "ikony": True, "odbicie": False, "sektory": False, "zakrety": True}}
+for _n, _d in DOMYSLNE.items():  # belki: pola u góry i na dole, także w zakładce głównego okna
+    _d.update(gora=info.GORA.get(_n, []), stopka=info.STOPKA.get(_n, []), belki_zak=True, tytul=True, poz_m=None, skala_m=None)
+    _d.update(opcje.domyslne(_n))  # ustawienia wyglądu Kompakt, osobne od klasycznych
+KOL_POLA = {"zielony": ZIEL, "czerwony": CZERW, "zolty": ZOLTY, "niebieski": NIEB, "fioletowy": FIOLET, "szary": SZARY}
+H_BELKI, H_TYT = 24, 27  # dolna belka i wiersz tytułu
+MX, MY = 8, 4  # margines między ramką okienka a treścią
+PAL_H = 150  # wysokość kalkulatora paliwa
+OST_OKR = 2  # na tyle okrążeń przed pustym bakiem pasek jest czerwony i miga
+STINT_H = 22  # pasek stintów pod nim razem z odstępem
+KL_MAKS = 40  # najwięcej kierowców jednej klasy w Wynikach
+UKL_PAL = {"pelny": 'Full', "poziomy": 'Horizontal bar', "kompakt": 'Compact'}
+# pole kalkulatora -> (podpis, szerokość w pasku, opis w ustawieniach)
+POLA_PAL = {
+    "okr": ('LAP', 92, 'Lap and race length'), "czas": ('TIME LEFT', 82, 'Time remaining'), "paliwo": ('FUEL', 82, 'Fuel level'),
+    "starczy": ('LAPS', 82, 'Laps of fuel left'), "dolej": ('ADD', 72, 'Fuel to add to finish'), "wiecej": ('+1 LAP', 72, 'Fuel to add for one extra lap'),
+    "zjazd": ('PIT LAP', 74, 'Which lap to pit on'), "postoje": ('STOPS', 62, 'Stops remaining'), "zapas": ('MARGIN', 64, 'Margin included in the fuel to add'),
+    "ost": ('LAST', 72, 'Usage on the last lap'), "sr": ('AVG', 72, 'Average usage'), "maks": ('MAX', 78, 'Highest usage'),
+    "prognoza": ('PROJ.', 74, 'Projected usage this lap'), "meta": ('AT FINISH', 78, 'Fuel left or short at the finish'),
+    "z1": ("+1", 72, 'Fuel save: usage to go 1 lap longer'), "z2": ("+2", 72, 'Fuel save: usage to go 2 laps longer'), "z3": ("+3", 72, 'Fuel save: usage to go 3 laps longer'),
+    "stint": ("STINT", 74, 'Stint, or the driver when a teammate is in the car')}
+H_PIT, POMAR = 140, "#ff8a1f"  # wysokość pola boksu i akcent kar
+SKALA_OD, SKALA_DO = 50, 250  # rozmiar osobnego okienka w procentach
+PROG = 4  # o tyle pikseli musi ruszyć mysz, żeby kliknięcie stało się przesuwaniem
+POWIEKSZ = 1.25  # jedno powiększenie w głównym oknie, żeby litery były wszędzie tej samej wielkości
+CZEKAM = 'Waiting for a session'
+W_WIERSZ, SZER_T = 22, 400  # wysokość wiersza i szerokość treści zwykłej strony
+MAKS_W, MAKS_H = 972, 634  # tyle miejsca na treść ma największa karta głównego okna
+# Klasy jak w nowym UI iRacing: kolor z gry -> kolor paska i kształt znacznika
+KLASY = {"#ffda59": (ZOLTY, "kolo"), "#33ceff": ("#0d63e6", "kwadrat"), "#ff5888": ("#cf2029", "romb"), "#ae6bff": ("#9a52f0", "trojkat"),
+         "#ffffff": (ZOLTY, "kolo"), "#53ff77": ("#22b24c", "kwadrat")}
+
+# --- czcionki i rysowanie ------------------------------------------------------
+EXO, INTER, MONO = "IRX Exo", "IRX Inter", "IRX Cyfry"
+POLG = "IRX Inter SB"
+
+
+UKLAD = ["jazda"]  # "jazda" albo "menu": osobne miejsca i rozmiary okienek za kierownicą oraz w powtórce i menu
+
+
+def kl_ukl(k):
+    """Nazwa ustawienia ("poz" albo "skala") dla obecnego układu."""
+    return k if UKLAD[0] == "jazda" else k + "_m"
+
+
+def z_ukl(u, k):
+    """Wartość dla obecnego układu; dopóki w menu nic nie zmieniono, obowiązuje ta z jazdy."""
+    v = u[kl_ukl(k)]
+    return u[k] if v is None else v
+
+
+KROPKA = re.compile(r"(?<=\d),(?=\d)")
+
+
+def wczytaj_czcionki():
+    """Czcionki są w folderze programu. Gdy ich brak, Windows podstawi Segoe UI."""
+    for f in glob.glob(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "czcionki", "*.ttf")):
+        if QFontDatabase.addApplicationFont(f) < 0:
+            print("czcionka:", f, flush=True)
+
+
+@lru_cache(None)
+def pismo(rodz, px, grubo=False):
+    f = QFont()
+    f.setFamilies([rodz, "Consolas" if rodz == MONO else "Segoe UI"])
+    f.setPixelSize(px)
+    f.setBold(grubo)
+    f.setHintingPreference(QFont.PreferNoHinting)  # równe odstępy liter przy każdym rozmiarze okienka
+    return f
+
+
+def pisz(p, px, grubo=False, rodz=INTER):
+    p.setFont(pismo(rodz, px, grubo))
+
+
+def tekst(p, r, t, kolor, strona=0):
+    """strona: 0 = do lewej, 1 = do prawej, 2 = na środku."""
+    p.setPen(QColor(kolor))
+    t = KROPKA.sub(".", str(t))  # liczby z kropką, tak jak pokazuje je gra
+    if p.fontMetrics().horizontalAdvance(t) > r.width() + 1:
+        t = p.fontMetrics().elidedText(t, Qt.ElideRight, int(r.width()) + 1)
+    p.drawText(r, Qt.AlignVCenter | (Qt.AlignRight if strona == 1 else Qt.AlignHCenter if strona == 2 else Qt.AlignLeft), t)
+
+
+def pole(p, r, kolor, prom=6, ramka=None):
+    p.setPen(QPen(QColor(ramka), 1) if ramka else Qt.NoPen)
+    p.setBrush(QColor(kolor))
+    p.drawRoundedRect(r.adjusted(.5, .5, -.5, -.5) if ramka else r, prom, prom)
+
+
+def mieszaj(a, b, u):
+    """Kolor między a i b."""
+    a, b = QColor(a), QColor(b)
+    return QColor(*(round(x + (y - x) * u) for x, y in zip(a.getRgb()[:3], b.getRgb()[:3])))
+
+
+def karta(p, w, h, krycie=1.0, prom=6):
+    """Tło okna i okienek: ciemny grafit, jaśniejszy u góry, z cienką ramką."""
+    g = QLinearGradient(0, 0, 0, h)
+    a, b, c = QColor(TLO_G), QColor(TLO), QColor(RAMKA)
+    for k in (a, b, c):
+        k.setAlphaF(krycie)
+    g.setColorAt(0, a)
+    g.setColorAt(1, b)
+    p.setPen(QPen(c, 1) if krycie > .05 else Qt.NoPen)
+    p.setBrush(g)
+    p.drawRoundedRect(QRectF(.5, .5, w - 1, h - 1), prom, prom)
+
+
+def klasa(kolor):
+    """(kolor, kształt) klasy auta."""
+    return KLASY.get(str(kolor).lower(), (kolor, "kolo"))
+
+
+def znacznik(p, x, y, kolor, ksztalt, r=4.2):
+    """Znak klasy na pasku: obwódka w kolorze klasy i ciemny środek."""
+    p.setPen(QPen(QColor(kolor), 1.8, Qt.SolidLine, Qt.RoundCap, Qt.MiterJoin))
+    p.setBrush(QColor("#111116"))
+    if ksztalt == "kwadrat":
+        p.drawRect(QRectF(x - r + .4, y - r + .4, 2 * r - .8, 2 * r - .8))
+    elif ksztalt == "romb":
+        q = r + 1
+        p.drawPolygon([QPointF(x, y - q), QPointF(x + q, y), QPointF(x, y + q), QPointF(x - q, y)])
+    elif ksztalt == "trojkat":
+        p.drawPolygon([QPointF(x, y - r - .5), QPointF(x + r + .8, y + r - .3), QPointF(x - r - .8, y + r - .3)])
+    else:
+        p.drawEllipse(QPointF(x, y), r, r)
+
+
+def pole_lewe(p, r, kolor, prom=5):
+    """Pole zaokrąglone tylko z lewej strony."""
+    s = QPainterPath()
+    s.addRoundedRect(r, prom, prom)
+    s.addRect(r.adjusted(prom, 0, 0, 0))
+    s.setFillRule(Qt.WindingFill)
+    p.fillPath(s, QColor(kolor))
+
+
+def haczyk(p, r, jest, kolor="#8a8a92"):
+    """Kratka wyboru, taka jak w pit menu gry."""
+    p.setPen(QPen(QColor(ZOLTY if jest else kolor), 1.3))
+    p.setBrush(QColor("#332e18" if jest else "#24ffffff" if kolor != "#8a8a92" else "#10ffffff"))
+    p.drawRoundedRect(r, 3, 3)
+    if jest:
+        x, y, u = r.x(), r.y(), r.width() / 12
+        p.setPen(QPen(QColor(ZOLTY), 1.9, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.drawLine(QPointF(x + 3 * u, y + 6.3 * u), QPointF(x + 5.2 * u, y + 8.6 * u))
+        p.drawLine(QPointF(x + 5.2 * u, y + 8.6 * u), QPointF(x + 9.2 * u, y + 3.7 * u))
+
+
+def kolo_pit(p, x, y, nazwa, wl):
+    """Opona w polu wymiany: nazwa i kratka."""
+    p.setPen(QPen(QColor(ZOLTY if wl else "#62626a"), 1.5))
+    p.setBrush(QColor("#1cffcc00" if wl else "#08ffffff"))
+    p.drawRoundedRect(QRectF(x, y, 32, 46), 6, 6)
+    pisz(p, 14, True, EXO)
+    tekst(p, QRectF(x, y + 4, 32, 18), nazwa, ZOLTY if wl else SZARY, 2)
+    haczyk(p, QRectF(x + 9, y + 25, 14, 14), wl)
+
+
+def trojkat(p, x, y, gora, kolor, r=4):
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(kolor))
+    s = QPainterPath(QPointF(x - r, y + r * .6 * (1 if gora else -1)))
+    s.lineTo(x + r, y + r * .6 * (1 if gora else -1))
+    s.lineTo(x, y - r * .8 * (1 if gora else -1))
+    s.closeSubpath()
+    p.drawPath(s)
+
+
+def ikona(p, kod, x, y, s=16):
+    """Znak stanu auta w kwadracie s na s; "boks" to napis PIT o szerokości 27."""
+    p.save()
+    p.translate(x, y)
+    if kod == "boks":
+        q = QRectF(0, s / 2 - 7, 27, 14)
+        pole(p, q, PANEL2, 3)
+        pisz(p, 10, True)
+        tekst(p, q, "PIT", ZOLTY, 2)
+        p.restore()
+        return
+    p.scale(s / 16, s / 16)
+    r, okr = QRectF(1, 1, 14, 14), QPen(QColor("#ffffff"), 1.2)
+    if kod == "wypadek":
+        p.setPen(QPen(QColor(ZOLTY), 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setBrush(QColor(ZOLTY))
+        p.drawPolygon([QPointF(8, 2), QPointF(14.5, 13.5), QPointF(1.5, 13.5)])
+        p.setPen(QPen(QColor("#1a1a1f"), 2, Qt.SolidLine, Qt.RoundCap))
+        p.drawLine(QPointF(8, 5.8), QPointF(8, 9))
+        p.drawPoint(QPointF(8, 12.2))
+    elif kod == "kontakt":  # dwa auta czołem do siebie
+        pole(p, r, CZERW, 3)
+        p.setBrush(QColor("#1a1a1f"))
+        p.drawPolygon([QPointF(2.6, 3.8), QPointF(7.3, 8), QPointF(2.6, 12.2)])
+        p.drawPolygon([QPointF(13.4, 3.8), QPointF(8.7, 8), QPointF(13.4, 12.2)])
+    elif kod == "radio":  # głośnik z falami: ktoś mówi na czacie głosowym
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#e9eaf0"))
+        p.drawPolygon([QPointF(1.5, 5.6), QPointF(4.6, 5.6), QPointF(8.6, 2.2), QPointF(8.6, 13.8), QPointF(4.6, 10.4), QPointF(1.5, 10.4)])
+        p.setBrush(Qt.NoBrush)
+        for k, (rr, a) in enumerate(((3.2, 1.0), (6.0, .75))):
+            p.setPen(QPen(QColor(ZIEL if k == 0 else "#e9eaf0"), 1.6, Qt.SolidLine, Qt.RoundCap))
+            p.setOpacity(a)
+            p.drawArc(QRectF(8.6 - rr, 8 - rr, 2 * rr, 2 * rr), -50 * 16, 100 * 16)
+        p.setOpacity(1)
+    elif kod == "znacznik":  # zakładka: chwila zaznaczona głosem
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#4aa3ff"))
+        p.drawPolygon([QPointF(3.5, 1.5), QPointF(12.5, 1.5), QPointF(12.5, 14.5), QPointF(8, 10.6), QPointF(3.5, 14.5)])
+    elif kod == "postoj":  # pauza: spokojnie stanął
+        pole(p, r, ZOLTY, 3)
+        p.setPen(QPen(QColor("#1a1a1f"), 2.4, Qt.SolidLine, Qt.RoundCap))
+        p.drawLine(QPointF(5.7, 4.8), QPointF(5.7, 11.2))
+        p.drawLine(QPointF(10.3, 4.8), QPointF(10.3, 11.2))
+    elif kod == "naprawa":  # czarna tarcza z pomarańczowym kołem
+        p.setPen(QPen(QColor("#c9ccda"), 1))
+        p.setBrush(QColor("#050508"))
+        p.drawRoundedRect(r, 3, 3)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(POMAR))
+        p.drawEllipse(QPointF(8, 8), 4.6, 4.6)
+    elif kod == "czarna":
+        p.setPen(QPen(QColor("#ffffff"), 1.6, Qt.SolidLine, Qt.RoundCap))
+        p.drawLine(QPointF(2.5, 2), QPointF(2.5, 14.5))
+        f = QPainterPath(QPointF(2.8, 2.4))
+        f.cubicTo(6, .8, 10, 4.2, 14.4, 2.4)
+        f.lineTo(14.4, 9.6)
+        f.cubicTo(10, 11.4, 6, 8, 2.8, 9.6)
+        f.closeSubpath()
+        p.setPen(QPen(QColor("#ffffff"), 1.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setBrush(QColor("#050508"))
+        p.drawPath(f)
+    elif kod == "dsq":
+        p.setPen(okr)
+        p.setBrush(QColor("#050508"))
+        p.drawRoundedRect(r, 3, 3)
+        p.setPen(QPen(QColor("#ffffff"), 2, Qt.SolidLine, Qt.RoundCap))
+        p.drawLine(QPointF(4.8, 4.8), QPointF(11.2, 11.2))
+        p.drawLine(QPointF(11.2, 4.8), QPointF(4.8, 11.2))
+    elif kod == "zwin":  # po przekątnej: pół czarne, pół białe
+        f = QPainterPath()
+        f.addRoundedRect(r, 3, 3)
+        p.fillPath(f, QColor("#050508"))
+        p.setClipPath(f)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#ffffff"))
+        p.drawPolygon([QPointF(16, 0), QPointF(16, 16), QPointF(0, 16)])
+        p.setClipping(False)
+        p.setPen(okr)
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(r, 3, 3)
+    elif kod == "stanowisko":  # klucz na żółtym polu
+        pole(p, r, ZOLTY, 3)
+        p.setPen(QPen(QColor("#1a1a1f"), 2.4, Qt.SolidLine, Qt.RoundCap))
+        p.drawLine(QPointF(4.6, 11.4), QPointF(8.4, 7.6))
+        p.setPen(QPen(QColor("#1a1a1f"), 2, Qt.SolidLine, Qt.FlatCap))
+        p.setBrush(Qt.NoBrush)
+        p.drawArc(QRectF(7.4, 3.2, 5.6, 5.6), 95 * 16, 265 * 16)
+    elif kod == "kamera":
+        pole(p, QRectF(1, 4.5, 9, 7.5), AKC2, 2)
+        p.setBrush(QColor(AKC2))
+        p.drawPolygon([QPointF(10.8, 7.4), QPointF(15, 4.8), QPointF(15, 11.7), QPointF(10.8, 9.1)])
+    p.restore()
+
+
+def szer_ikony(kod, s=16):
+    return 27 if kod == "boks" else s
+
+
+def ikony(w):
+    """Najwyżej dwie najważniejsze."""
+    return (w.get("ikony") if w.get("ikony") is not None else ["boks"] if w.get("boks") else [])[:2]
+
+
+def kol_trendu(t, dom=TXT):
+    return ZIEL if t and t > 0 else CZERW if t and t < 0 else dom
+
+
+def rozstaw_numery(q, zakr, w, h):
+    """Gdzie na mapie postawić numery zakrętów: blisko swojego łuku, daleko od reszty toru i od innych cyfr."""
+    n, w_ = len(q), []
+    tor = [(x, y, i / n) for i, (x, y) in enumerate(q)]
+    zz = [(z[0] % 1, str(z[1])) for z in zakr if str(z[1])]
+    szcz = [miejsce(q, p) for p, _ in zz]
+    # Kawałek toru, który widać jako ten zakręt: około 45 pikseli w każdą stronę
+    swoj = min(.1, max(.015, 45 / (sum(math.hypot(a[0] - b[0], a[1] - b[1]) for a, b in zip(q, q[1:] + q[:1])) or 1)))
+    for k, (pct, nr) in enumerate(zz):
+        x0, y0 = szcz[k]
+        bl = [(x, y, abs((i - pct + .5) % 1 - .5)) for x, y, i in tor if abs(x - x0) < 75 and abs(y - y0) < 75]
+        naj = None
+        for kat in range(20):
+            c, s = math.cos(kat * math.pi / 10), math.sin(kat * math.pi / 10)
+            for r in (17, 22, 29):
+                x, y = x0 + c * r, y0 + s * r
+                kara = (r - 17) * .5
+                sw = ob = 1e9
+                for tx, ty, d in bl:
+                    e = (tx - x) * (tx - x) + (ty - y) * (ty - y)
+                    if d < swoj:
+                        if e < sw:
+                            sw = e
+                    elif e < ob:
+                        ob = e
+                sw, ob = math.sqrt(sw), math.sqrt(ob)
+                kara += max(0, 15 - min(sw, ob)) * 6  # cyfra nie leży na torze
+                kara += max(0, r + 7 - ob) * 2.5 + max(0, r + 18 - ob)  # najbliżej ma być własny łuk
+                for j, (ax, ay) in enumerate(szcz):
+                    if j != k:
+                        kara += max(0, r + 5 - math.hypot(ax - x, ay - y)) * 2
+                for ax, ay in w_:
+                    kara += max(0, 18 - math.hypot(ax - x, ay - y)) * 6
+                kara += 60 * (not (8 + 3 * len(nr) < x < w - 8 - 3 * len(nr) and 9 < y < h - 9))
+                if naj is None or kara < naj[0]:
+                    naj = kara, x, y
+        w_.append(naj[1:])
+    return w_
+
+
+def miejsce(pkt, pct):
+    """Punkt na mapie dla % okrążenia, niezależnie od liczby punktów mapy."""
+    n = len(pkt)
+    x = (pct % 1) * n
+    i = int(x) % n
+    a, b, u = pkt[i], pkt[(i + 1) % n], x - int(x)
+    return a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u
+
+
+def uzupelnij(zapisane):
+    """Ustawienia użytkownika na tle domyślnych; nieznane i uszkodzone wartości odpadają."""
+    w = {}
+    for n, d in DOMYSLNE.items():
+        z = (zapisane or {}).get(n)
+        w[n] = {k: (z[k] if isinstance(z, dict) and k in z and (v is None or isinstance(z[k], type(v))) else
+                    type(v)(v) if isinstance(v, (list, dict)) else v) for k, v in d.items()}
+        if "ile_in" in d:
+            if isinstance(z, dict) and "ile_ja" not in z:  # dawniej każda klasa miała swoją liczbę
+                w[n]["ile_ja"] = w[n]["ile_in"]
+            for k in ("ile_ja", "ile_in"):
+                w[n][k] = max(0, min(KL_MAKS, int(w[n][k])))
+        if "kafle" in d:
+            for k, m in (("kafle", 3), ("pola", 99)):
+                w[n][k] = list(dict.fromkeys(x for x in w[n][k] if x in POLA_PAL))[:m] or list(d[k])
+            if w[n]["uklad"] not in UKL_PAL:
+                w[n]["uklad"] = d["uklad"]
+        if "kol" in d:
+            w[n]["kol"] = [k for k in w[n]["kol"] if k in KOL] or list(d["kol"])
+            if "kol_v" in d and isinstance(z, dict) and "kol" in z and "kol_v" not in z:
+                # Nowe kolumny dochodzą raz; wyłączone przez użytkownika już nie wrócą
+                w[n]["kol"] += [k for k in ("t_aleja", "t_boks") if k not in w[n]["kol"]]
+        if "kiedy_v" in d and isinstance(z, dict) and "kiedy_v" not in z and w[n]["kiedy"] == "spot":
+            w[n]["kiedy"] = d["kiedy"]  # okienko ma być od razu po wejściu do gry
+        if "zak_v" in d and isinstance(z, dict) and "zak_v" not in z:
+            w[n]["zakladka"] = True  # zakładka doszła później; wyłączona przez użytkownika już nie wróci
+        if isinstance(z, dict) and z.get("naglowek") is False and "gora" not in z:
+            w[n]["gora"] = []  # wyłączony nagłówek ze starszej wersji
+        if n == "relative" and isinstance(z, dict) and "k_ile" not in z:
+            w[n]["k_ile"] = 2 * w[n]["ile"] + 1  # dawniej liczba aut z jednej strony
+        opcje.popraw(n, w[n])
+        w[n]["skala"] = max(SKALA_OD, min(SKALA_DO, w[n]["skala"]))
+        x = w[n]["skala_m"]
+        w[n]["skala_m"] = max(SKALA_OD, min(SKALA_DO, x)) if type(x) is int else None
+        for kl in ("poz", "poz_m"):
+            q = w[n][kl]
+            if not (isinstance(q, list) and len(q) == 2 and all(type(x) is int for x in q)):
+                w[n][kl] = None
+        for b in ("gora", "stopka"):
+            w[n][b] = list(dict.fromkeys(k for k in w[n][b] if k in info.POLA))[:info.MAKS]
+    return w
+
+
+WROC = 20  # po tylu sekundach bez przewijania tabela wraca do ciebie
+
+
+def wybierz(wiersze, ile, o=0):
+    """(wiersze do pokazania, przewinięcie po przycięciu do listy). Lider zawsze na górze, pod nim ty na środku
+    albo auto, które oglądasz. o: o ile wierszy w dół przewinięto tę klasę."""
+    if len(wiersze) <= ile:
+        return wiersze, 0
+    sr = "cel" if any(w.get("cel") for w in wiersze) else "ja"
+    ja = next((n for n, w in enumerate(wiersze) if w.get(sr)), 0)
+    if ile < 2:  # jedno miejsce: ty, a w obcej klasie lider
+        od = max(0, min(ja + o, len(wiersze) - 1))
+        return wiersze[od:od + ile], od - ja
+    baza = 1 if ja < ile else min(max(1, ja - (ile - 1) // 2), len(wiersze) - ile + 1)
+    od = max(1, min(baza + o, len(wiersze) - ile + 1))
+    return wiersze[:1] + wiersze[od:od + ile - 1], od - baza
+
+
+def okolica(wiersze, ile, o=0):
+    """Relative: najwyżej tyle aut z przodu i z tyłu, z przewinięciem (ujemne = w stronę aut z przodu)."""
+    c = next((n for n, w in enumerate(wiersze) if w.get("srodek", w["ja"])), 0)
+    a, b = max(0, c - ile), min(len(wiersze), c + ile + 1)
+    o = max(-a, min(o, len(wiersze) - b))
+    return wiersze[a + o:b + o], o
+
+
+def napis_na(kolor):
+    """Ciemny albo jasny napis, zależnie od tego, jak jasne jest tło dla oka."""
+    k = QColor(kolor)
+    return "#1a1a1f" if .3 * k.red() + .59 * k.green() + .11 * k.blue() > 145 else "#ffffff"
+
+
+def czas_okr(s):
+    m, s = divmod(round(s, 2), 60)
+    return f"{m:.0f}:{s:05.2f}"
+
+
+def czas_tys(s):
+    m, s = divmod(round(s, 3), 60)
+    return f"{m:.0f}:{s:06.3f}"
+
+
+def szer_pisma(rodz, px, t, grubo=False):
+    return QFontMetricsF(pismo(rodz, px, grubo)).horizontalAdvance(t)
+
+
+def lamanie(t, rodz, px, szer, ile):
+    """Dzieli tekst na najwyżej ile linii; nadmiar kończy się wielokropkiem."""
+    w, l = [], ""
+    for s in str(t or "").split():
+        if l and szer_pisma(rodz, px, l + " " + s) > szer:
+            w.append(l)
+            l = s
+        else:
+            l = (l + " " + s).strip()
+    w += [l] if l else []
+    if len(w) > ile:
+        w = w[:ile - 1] + [" ".join(w[ile - 1:])]
+    return w
+
+
+def belka(p, x0, y, szer, klucze, dane, dolna):
+    """Pola informacyjne. Na dole żółty podpis i wartość w równych polach, u góry małe pigułki obok tytułu."""
+    w = []  # [podpis, wartość, kolor]
+    for k in klucze:
+        d = dane.get(k) or {}
+        v = KROPKA.sub(".", str(d.get("v") or "").strip())
+        if v:
+            w.append([info.POLA[k][0], v, KOL_POLA.get(d.get("k"), TXT)])
+    if not w:
+        return
+    px, odst = (13, 14) if dolna else (11, 5)
+    marg = 6 if dolna else 6
+
+    def szerokosc(x):
+        return (szer_pisma(POLG, px, x[0]) + 5 if x[0] else 0) + szer_pisma(POLG, px, x[1]) + 2 * marg
+    miejsce_ = szer - odst * (len(w) - 1)
+    while sum(map(szerokosc, w)) > miejsce_ and any(x[0] for x in w):
+        max(w, key=lambda x: len(x[0]))[0] = ""  # najpierw znikają podpisy, od najdłuższego
+    while sum(map(szerokosc, w)) > miejsce_ and any(len(x[1]) > 3 for x in w):
+        x = max(w, key=szerokosc)
+        x[1] = x[1].rstrip("…").rstrip()[:-1].rstrip() + "…"
+    szerok = [szerokosc(x) for x in w]
+    reszta = max(0.0, miejsce_ - sum(szerok)) / len(w) if dolna else 0
+    x = float(x0)
+    pisz(p, px, False, POLG)
+    for n, ((podp, v, kol), s) in enumerate(zip(w, szerok)):
+        s += reszta
+        h = H_BELKI if dolna else 17
+        if not dolna:
+            pole(p, QRectF(x, y, s, h), "#16ffffff", 4)
+        elif n:
+            p.fillRect(QRectF(x - odst / 2, y + 5, 1, h - 10), QColor(MGLA2))
+        if podp:
+            tekst(p, QRectF(x + marg, y, s - 2 * marg, h), podp, ZOLTY if dolna else SZARY)
+        tekst(p, QRectF(x + marg - 1, y, s - 2 * marg + 2, h), v, kol, 1 if podp else 2)
+        x += s + odst
+
+
+def maluj_kare(p, w, h, k):
+    """Czarny pasek kary: co się stało i jak karę odbyć."""
+    pole(p, QRectF(0, 0, w, h), "#060609", 5, "#ffffff")
+    pole(p, QRectF(1, 1, 6, h - 2), POMAR, 3)
+    okr = k.get("okr")
+    okr = "" if okr in (None, "") else f'{okr} laps' if isinstance(okr, (int, float)) else str(okr)
+    if okr:
+        s = szer_pisma(MONO, 13, okr, True) + 16
+        pole(p, QRectF(w - s - 10, 7 if h > 60 else 5, s, 20 if h > 60 else 18), POMAR, 5)
+        pisz(p, 13, True, MONO)
+        tekst(p, QRectF(w - s - 10, 7 if h > 60 else 5, s, 20 if h > 60 else 18), okr, "#1a1a1f", 2)
+    else:
+        s = 0
+    pisz(p, 16, True, EXO)
+    tekst(p, QRectF(18, 6 if h > 60 else 3, w - s - 36, 22), str(k.get("tyt") or 'Black flag').upper(), "#ffffff")
+    if h <= 60:  # obok trwa pit stop, więc zostaje tylko najważniejsze
+        pisz(p, 12)
+        tekst(p, QRectF(18, 23, w - 30, 16), k.get("jak") or k.get("powod") or "", "#ffffff")
+        return
+    a = lamanie(k.get("powod"), POLG, 12, w - 32, 2)
+    b = lamanie(k.get("jak"), INTER, 12, w - 32, 4 - len(a))
+    for n, t in enumerate(a + b):
+        pisz(p, 12, False, POLG if n < len(a) else INTER)
+        tekst(p, QRectF(18, 30 + 17 * n, w - 30, 17), t, POMAR if n < len(a) else "#ffffff")
+
+
+def maluj_plan(p, w, h, stan):
+    """Poza boksem: co jest zaznaczone na następny postój, w układzie okna Tires z gry."""
+    maska, tank, plan = stan.get("opony_pit") or 0, stan.get("tankowanie"), stan.get("pit_plan") or {}
+    lw = 104
+    pole(p, QRectF(0, 0, lw, h), MGLA, 5)
+    pisz(p, 12, True, EXO)
+    tekst(p, QRectF(0, 3, lw, 16), 'TIRES', SZARY, 2)
+    p.setPen(QPen(QColor("#4a4a52"), 1.2))
+    for y in (46, 111):
+        p.drawLine(QPointF(40, y), QPointF(64, y))
+    p.drawLine(QPointF(52, 46), QPointF(52, 111))
+    for n, (k, b) in enumerate((('LF', 1), ('RF', 2), ('LR', 4), ('RR', 8))):
+        kolo_pit(p, 8 + 56 * (n % 2), 23 + 65 * (n // 2), k, bool(maska & b))
+    x0, sz = lw + 8, w - lw - 8
+    pisz(p, 12, True, EXO)
+    tekst(p, QRectF(x0, 3, sz, 16), 'PRESSURES', SZARY, 2)
+    p.fillRect(QRectF(x0 + sz / 2, 24, 1, 84), QColor(MGLA2))
+    p.fillRect(QRectF(x0 + 6, 66, sz - 12, 1), QColor(MGLA2))
+    cis = plan.get("cis") or [None] * 4
+    for n, k in enumerate(('LF', 'RF', 'LR', 'RR')):
+        x, y = x0 + sz / 2 * (n % 2), 22 + 45 * (n // 2)
+        pisz(p, 12, True, EXO)
+        tekst(p, QRectF(x, y, sz / 2, 16), k, SZARY, 2)
+        pisz(p, 13, True, MONO)
+        tekst(p, QRectF(x, y + 17, sz / 2, 20), f"{cis[n]:.0f} kPa" if cis[n] else "–", TXT, 2)
+    r = QRectF(x0 + .5, h - 25, sz - 1, 23)
+    pole(p, r, "#14141a", 4, "#85858c")
+    pisz(p, 13, False, POLG)
+    tekst(p, r.adjusted(8, 0, -8, 0), 'Fuel to add', SZARY)
+    tekst(p, r.adjusted(8, 0, -8, 0), 'no fuel' if tank is None else f"{tank:.1f} L", SZARY if tank is None else TXT, 1)
+
+
+SILNIK = {"temp_w": 'water hot', "temp_ol": 'oil hot', "cisn_ol": 'oil pressure', "cisn_pal": 'fuel pressure'}
+PLYNY = {"OilLevel": 'oil', "WaterLevel": 'water'}
+
+
+def minuty(s):
+    s = max(0, math.ceil(s - .05))
+    return f"{s // 60}:{s % 60:02d}"
+
+
+def maluj_szkody(p, w, d):
+    """Auto z góry ze strefami uderzeń, a obok to, co gra mówi o naprawie."""
+    x0 = 14 if w > 360 else 2
+    p.save()
+    p.translate(x0, 2)
+    p.scale(.95, .95)
+    nadwozia.rysuj(p, d.get("nad") or "gt", d.get("strefy") or {}, bool(d))
+    p.restore()
+    x, s = x0 + 110, w - x0 - 114
+    kod = d.get("kod")
+    t, kol = {"obow": ('Required repairs', CZERW), "opcja": ('Optional repairs', ZOLTY), "lekkie": ('Light impact marks', ZOLTY)}.get(kod, ('No damage', ZIEL)) if d else ('No data', SZARY)
+    pole(p, QRectF(x, 2, s, 26), MGLA, 4)
+    p.fillRect(QRectF(x, 2, 3, 26), QColor(kol))
+    pisz(p, 14, True, EXO)
+    tekst(p, QRectF(x + 12, 2, s - 16, 26), t, kol)
+    ob, op, sz = d.get("ob"), d.get("op"), d.get("szac")
+    pole(p, QRectF(x, 32, s, 58), MGLA, 4)
+    if ob or op:  # dokładny czas z gry
+        for n, (op_, v, k) in enumerate((('REQUIRED', ob, CZERW), ('OPTIONAL', op, ZOLTY))):
+            r = QRectF(x + s / 2 * n, 36, s / 2, 16)
+            pisz(p, 11, False, POLG)
+            tekst(p, r, op_, SZARY, 2)
+            pisz(p, 26, True, MONO)
+            tekst(p, QRectF(r.x(), 52, r.width(), 34), minuty(v) if v else "–", k if v else SZARY, 2)
+    else:
+        pisz(p, 11, False, POLG)
+        tekst(p, QRectF(x, 36, s, 16), 'REPAIR TIME, ESTIMATE' if sz else 'REPAIR TIME', SZARY, 2)
+        if sz:
+            pisz(p, 22, True, MONO)
+            tekst(p, QRectF(x, 50, s, 24), minuty(sz[0]) if round(sz[0]) == round(sz[1]) else f"{minuty(sz[0])}–{minuty(sz[1])}", TXT, 2)
+            pisz(p, 11, False, POLG)
+            tekst(p, QRectF(x, 73, s, 15), f'from similar repairs: {sz[2]}', SZARY, 2)
+        else:
+            pisz(p, 13, False, POLG)
+            tekst(p, QRectF(x + 4, 54, s - 8, 28), 'The sim shows it in the pit stall' if kod in ("obow", "opcja") else 'Nothing to repair' if d else "–", TXT if kod else SZARY, 2)
+    f, kr = d.get("fast"), d.get("krzywo")
+    sil, wyc = [SILNIK[k] for k in d.get("silnik") or [] if k in SILNIK], [PLYNY[k] for k in d.get("wyciek") or [] if k in PLYNY]
+    for n, (a, b, zle) in enumerate((('Engine', sil[0] + (f" +{len(sil) - 1}" if len(sil) > 1 else "") if sil else 'OK', bool(sil)), ('Fluids', 'losing: ' + ", ".join(wyc) if wyc else 'OK', bool(wyc)),
+                                     ('Steering', f'off by {kr:.0f}°' if kr else 'straight', bool(kr)), ("Fast repair", "–" if f is None else 'unlimited' if f >= 255 else str(f), False))):
+        y = 96 + 24 * n
+        if n % 2 == 0:
+            pole(p, QRectF(x, y, s, 24), "#08ffffff", 3)
+        pisz(p, 13, False, POLG)
+        tekst(p, QRectF(x + 8, y, 90, 24), a, SZARY)
+        tekst(p, QRectF(x + 96, y, s - 104, 24), b if d else "–", CZERW if zle else TXT, 1)
+
+
+def maluj_pit(p, w, stan, h=H_PIT):
+    """Pole boksu: dojazd do stanowiska, postęp obsługi i sygnał do jazdy."""
+    d = stan.get("pit")
+    faza = d.get("faza") if d else None
+    if faza == "gotowe":
+        pole(p, QRectF(0, 0, w, h), "#1f9d24", 8)
+        pisz(p, 54, True, EXO)
+        tekst(p, QRectF(0, 16, w, 72), 'GO!', "#ffffff", 2)
+        t = 'Careful, car in pit lane' if d.get("przod_auto") else f"Stopped {d['czas']:.1f} s" if d.get("czas") else ""
+        pisz(p, 14, False, POLG)
+        tekst(p, QRectF(8, 96, w - 16, 24), t, ZOLTY if d.get("przod_auto") else "#ffffff", 2)
+        return
+    if not d:
+        maluj_plan(p, w, h, stan)
+        return
+    pole(p, QRectF(0, 0, w, h), MGLA, 5)
+    ustaw = d.get("ustaw") or ""
+    if faza == "dojazd":
+        odl, licz = d.get("odl"), d.get("licz")
+        pisz(p, 15, True, EXO)
+        tekst(p, QRectF(14, 8, w / 2, 20), 'YOUR PIT STALL', ZOLTY)
+        if d.get("przod_auto"):
+            pisz(p, 12, False, POLG)
+            tekst(p, QRectF(w / 2 - 20, 8, w / 2 + 6, 20), 'Careful, car in pit lane', ZOLTY, 1)
+        duze = ustaw or ("–" if odl is None else f"{max(0, odl):.0f} m")
+        if licz:
+            pisz(p, 58, True, EXO)
+            tekst(p, QRectF(10, 32, 110, 66), licz, "#ffffff", 2)
+        x = 126 if licz else 14
+        pisz(p, 28 if ustaw else 40, True, EXO if ustaw else MONO)
+        tekst(p, QRectF(x, 34, w - x - 14, 62), duze, ZOLTY if ustaw else TXT, 0 if licz else 2)
+        u = 0 if odl is None else max(0.0, min(1.0, 1 - odl / 150))
+        pole(p, QRectF(14, h - 30, w - 28, 12), PANEL2, 6)
+        if u > .03:
+            pole(p, QRectF(14, h - 30, max(12, (w - 28) * u), 12), ZOLTY if ustaw else ZIEL if odl <= 3 else AKC2, 6)
+        return
+    # Stoi: po lewej opony, po prawej paliwo i naprawy
+    op = d.get("opony") or {}
+    for n, k in enumerate(('LF', 'RF', 'LR', 'RR')):
+        st, x, y = op.get(k) or "", 14 + 54 * (n % 2), 34 + 50 * (n // 2)
+        kol = ZIEL if st == "gotowe" else ZOLTY if st == "czeka" else "#62626a"
+        p.setPen(QPen(QColor(kol), 2 if st else 1.2))
+        p.setBrush(QColor("#12351f" if st == "gotowe" else ZOLTE_TLO if st else PANEL2))
+        p.drawRoundedRect(QRectF(x, y, 46, 43), 8, 8)
+        pisz(p, 12, True, EXO)
+        tekst(p, QRectF(x, y + 4, 46, 17), k, kol if st else SZARY, 2)
+        if st == "gotowe":
+            p.setPen(QPen(QColor(ZIEL), 2.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.drawLine(QPointF(x + 17, y + 30), QPointF(x + 21.5, y + 34.5))
+            p.drawLine(QPointF(x + 21.5, y + 34.5), QPointF(x + 29.5, y + 25.5))
+        else:
+            pisz(p, 12, False, MONO)
+            tekst(p, QRectF(x, y + 21, 46, 18), "…" if st else "–", kol if st else SZARY, 2)
+    pisz(p, 15, True, EXO)
+    tekst(p, QRectF(14, 8, w - 110, 20), ustaw.upper() or 'SERVICE', ZOLTY)
+    pisz(p, 17, True, MONO)
+    tekst(p, QRectF(w - 110, 7, 96, 22), f"{d.get('czas') or 0:.1f} s", TXT, 1)
+    x, sz = 130, w - 144
+    pal = d.get("pal")
+    pisz(p, 12)
+    tekst(p, QRectF(x, 36, sz * .5, 18), 'Fuel', SZARY)
+    jest, cel = pal if pal else (0, 0)
+    pelne = bool(cel) and jest >= cel - .3
+    pisz(p, 13, False, MONO if cel else POLG)
+    tekst(p, QRectF(x + sz * .3, 36, sz * .7, 18), f"{jest:.0f} / {cel:.0f} L" if cel else 'no fuel',
+          ZIEL if pelne else TXT if cel else SZARY, 1)
+    pole(p, QRectF(x, 57, sz, 12), PANEL2, 6)
+    u = min(1.0, max(0.0, jest / cel)) if cel else 0
+    if u > .04:
+        pole(p, QRectF(x, 57, max(12, sz * u), 12), ZIEL if pelne else AKC2, 6)
+    y = 80
+    for o, v, kol in (('Repairs', d.get("naprawa"), CZERW), ('Optional', d.get("opcja"), ZOLTY)):
+        if v:
+            pisz(p, 12)
+            tekst(p, QRectF(x, y, sz * .6, 22), o, SZARY)
+            pisz(p, 15, True, MONO)
+            tekst(p, QRectF(x + sz * .4, y, sz * .6, 22), f"{v:.0f} s", kol, 1)
+            y += 25
+
+
+WOLNE = {"pogoda", "opony", "pit", "szkody", "trener", "strategia"}  # dane zmieniają się rzadko
+
+
+class Sledz(dict):
+    """Stan okienka, który pamięta, które pola przeczytało malowanie."""
+
+    def __init__(self, d):
+        super().__init__(d)
+        self.czyt = set()
+
+    def get(self, k, d=None):
+        self.czyt.add(k)
+        return dict.get(self, k, d)
+
+    def __getitem__(self, k):
+        self.czyt.add(k)
+        return dict.__getitem__(self, k)
+
+    def __contains__(self, k):
+        self.czyt.add(k)
+        return dict.__contains__(self, k)
+
+
+class Panel(QWidget):
+    POZYCJE = None  # żywe pozycje aut, wspólne dla map; ustawia je główne okno
+
+    def __init__(self, nazwa, ust, osobny=False):
+        super().__init__()
+        self.nazwa, self.ust, self.osobny = nazwa, ust, osobny
+        self.stan, self.ksztalt, self.num_miejsca = {}, (None, None, None), (None, [])
+        # Wybór auta w powtórce: pola wierszy z ostatniego rysowania, mysz i miejsce wciśnięcia
+        self.wiersze, self.mysz, self.nacisk, self.na_klik = [], None, None, None
+        self.skala_t, self.chwytny = None, not osobny  # skala podczas rozciągania; czy reaguje na mysz
+        self.maks = POWIEKSZ
+        # Główne okno: skala programu, czy zakładka ma wypełniać okno, oraz wyliczony z tego układ
+        self.sk, self.duzy, self.tytul_w, self.skala_o, self.szer_t, self.wys_t = 1.0, False, False, 1.0, SZER_T, 330
+        self.blad = ""
+        # Przewijanie tabel: klasa -> o ile wierszy, kiedy ostatnio, pola klas na ekranie, (cała lista, widoczna część)
+        self.prz, self.prz_t, self.pola_kl, self.calosc, self.prz_cel = {}, 0.0, [], {}, None
+        self.obraz, self.auta, self.mapa_t, self.przewin = None, [], None, 0  # gotowe tło mapy, pola aut, jej układ i przewinięcie listy
+        self.setMouseTracking(True)
+        self.mig = QTimer(self, singleShot=True, interval=60, timeout=self.update)  # miganie paska paliwa
+        self.podpis = None  # wolne okienka: co pokazuje ostatni obraz
+
+    @property
+    def u(self):
+        return self.ust["panele"][self.nazwa]
+
+    def skala(self):
+        if self.osobny:
+            return self.skala_t or z_ukl(self.u, "skala") / 100
+        if self.duzy:
+            return self.skala_o
+        w, h = self.rozmiar()  # bardzo duża tabela maleje, żeby zmieścić się w oknie
+        return min(1.0, MAKS_W / w, MAKS_H / h) * self.sk
+
+    def uloz(self):
+        """W głównym oknie treść wypełnia całą zakładkę: najpierw powiększenie, potem szerokość kolumn."""
+        if self.osobny or not self.duzy:
+            self.szer_t, self.wys_t = SZER_T, 330
+            return
+        W, H, n = max(50, self.width() - 1), max(50, self.height() - 1), self.nazwa
+        self.szer_t, self.wys_t = {"pogoda": 440, "kontrola": 740, "mapa": 400, "pit": 340, "strategia": 430 if self.tytul_w else 600, "opony": 380, "szkody": 400}.get(n, 100 if "kol" in self.u else 400), 200
+        w, h = self.rozmiar()
+        self.skala_o = min(self.sk * self.maks, W / w, H / h)
+        self.szer_t = W / self.skala_o
+        self.wys_t = H / self.skala_o - (h - 200)
+
+    def resizeEvent(self, _):
+        self.uloz()
+
+    # --- wybór auta w powtórce ------------------------------------------------------
+    def klikalny(self):
+        return bool(self.na_klik and self.chwytny and self.stan.get("replay") and ("kol" in self.u or self.nazwa == "kontrola"))
+
+    def pod(self, poz):
+        """Numer auta w wierszu pod myszą albo None."""
+        return next((i for r, i in self.wiersze + self.auta if i is not None and r.contains(poz)), None) if poz and self.klikalny() else None
+
+    def kursor(self):
+        jest = self.pod(self.mysz) is not None
+        if jest != self.testAttribute(Qt.WA_SetCursor):
+            self.setCursor(Qt.PointingHandCursor) if jest else self.unsetCursor()
+
+    # Zdarzenia idą dalej do okna, bo ono zajmuje się przesuwaniem
+    def mousePressEvent(self, e):
+        i = self.pod(e.position())
+        self.nacisk = (e.globalPosition(), i) if e.button() == Qt.LeftButton and i is not None else None
+        e.ignore()
+
+    def mouseMoveEvent(self, e):
+        byl, self.mysz = self.pod(self.mysz), e.position()
+        if self.nacisk and daleko(e.globalPosition(), self.nacisk[0]):
+            self.nacisk = None
+        if not e.buttons():
+            self.kursor()
+            if self.pod(self.mysz) != byl:
+                self.update()
+        e.ignore()
+
+    def mouseReleaseEvent(self, e):
+        n, self.nacisk = self.nacisk, None
+        if n and e.button() == Qt.LeftButton and not daleko(e.globalPosition(), n[0]) and self.klikalny():
+            self.na_klik(n[1])
+        e.ignore()
+
+    def leaveEvent(self, _):
+        self.mysz = None
+        self.kursor()
+        self.update()
+
+    def ramka(self):
+        """(czy SR i iRating są we wspólnej ramce z ikoną auta, czy są w niej też zmiany po wyścigu)"""
+        k = self.u["kol"]
+        r = self.u["zm_ramka"] and "lic" in k and k.index("lic") + 1 < len(k) and k[k.index("lic") + 1] == "ir"
+        return r, bool(r and self.stan.get("ratingi") and self.u.get("zm_pokaz", True))
+
+    def szer_wl(self, k):
+        s = 168 if k == "kier" and self.u["pelne"] else KOL[k][2]
+        if k in ("lic", "ir"):
+            r, zm = self.ramka()
+            s += 18 * (r and k == "lic") + 33 * zm
+        return s
+
+    def szer_kol(self, k):
+        s = self.szer_wl(k)
+        return s + self.zapas() if k == "kier" else s
+
+    def zapas(self):
+        """W głównym oknie kolumna z nazwiskiem wypełnia wolne miejsce."""
+        s = sum(self.szer_wl(k) for k in self.u["kol"]) + 6 * len(self.u["kol"]) + 4
+        return 0 if self.osobny or "kier" not in self.u["kol"] else max(0, self.szer_t - s)
+
+    def grupy(self):
+        """Lista (nagłówek klasy albo None, wiersze)."""
+        def tnij(k, funkcja, wiersze, ile):
+            w, o = funkcja(wiersze, ile, self.prz.get(k, 0))
+            if k in self.prz:
+                self.prz[k] = o
+            self.calosc[k] = (wiersze, w)
+            return w
+        self.calosc = {}
+        if self.nazwa == "relative":
+            return [(None, tnij("", okolica, self.stan.get("relative") or [], self.u["ile"]))]
+        kl = self.stan.get("wyniki") or []
+        if not self.u["wszystkie"]:
+            ogl = [k for k in kl if any(r.get("cel") for r in k["wiersze"])]  # klasa auta, które oglądasz
+            return [(None, tnij(k["nazwa"], wybierz, k["wiersze"], self.u["ile"])) for k in ogl or kl if ogl or k["moja"]]
+        # Wszystkie klasy: każda ma swoją liczbę kierowców; 0 chowa klasę
+        w = []
+        for k in kl:
+            n = self.u["ile_ja" if k["moja"] else "ile_in"] or 3 * any(r.get("cel") for r in k["wiersze"])
+            if n > 0:
+                w.append((k, tnij(k["nazwa"], wybierz, k["wiersze"], n)))
+        return w
+
+    def belki(self):
+        """(pola górnej belki, pola dolnej belki), puste, gdy w tym miejscu ich nie ma."""
+        if "info" not in self.stan or not (self.osobny or self.u["belki_zak"]):
+            return [], []
+        return self.u["gora"], self.u["stopka"]
+
+    def glowa(self):
+        """Wysokość tytułu z pigułkami. Gdy pigułek jest za dużo na jeden wiersz, idą pod tytuł."""
+        tyt, n = (self.osobny or self.tytul_w) and self.u["tytul"], len(self.belki()[0])
+        if not tyt:
+            return H_TYT if n else 0
+        return H_TYT + (22 if n and szer_pisma(EXO, 16, NAZWY[self.nazwa].upper(), True) + 70 * n > self.tresc()[0] else 0)
+
+    def rozmiar(self):
+        """Rozmiar panelu razem z tytułem i belką, bez skali."""
+        if motyw.wlaczony(self):
+            return motyw.rozmiar(self)
+        w, h = self.tresc()
+        return w, h + self.glowa() + (H_BELKI + 2 if self.belki()[1] else 0)
+
+    def opisy_kolumn(self):
+        """Nazwy kolumn są potrzebne dopiero wtedy, gdy kolumn jest więcej niż w grze."""
+        return len(set(self.u["kol"]) - {"poz", "nr", "kier", "lic", "ir", "opona", "luka"}) > 1
+
+    def tresc(self):
+        """Rozmiar samej zawartości bez skali."""
+        if self.nazwa == "pit":
+            return (360 if self.osobny else self.szer_t), H_PIT
+        if self.nazwa == "opony":
+            return (SZER_T if self.osobny else self.szer_t), 190
+        if self.nazwa == "szkody":
+            return (400 if self.osobny else self.szer_t), 196
+        if self.nazwa == "kontrola":
+            return (740 if self.osobny or not self.duzy else self.szer_t), 372
+        if self.nazwa == "mapa":
+            return (360, 290) if self.osobny else (self.szer_t, self.wys_t)
+        if self.nazwa == "strategia":
+            if self.tytul_w:  # podgląd na stronie głównej: sama tabela, bo bak widać obok
+                return self.szer_t, PAL_H
+            if not self.osobny:
+                return self.szer_t, PAL_H + STINT_H
+            dol = STINT_H if self.u["stinty"] else 0
+            n, pas = len(self.u["pola"]), (12 if self.u["pasek"] else 0) + dol
+            if self.u["uklad"] == "poziomy":
+                return max(160, sum(POLA_PAL[k][1] + 4 for k in self.u["pola"]) - 4), 44 + pas
+            if self.u["uklad"] == "kompakt":
+                return 190, n * 21 + 6 + pas
+            s = sum(x for x, _ in self.bloki_paliwa()) + 6 * (len(self.bloki_paliwa()) - 1)
+            return s, PAL_H + dol
+        if self.nazwa == "pogoda":
+            return 460 if self.osobny else self.szer_t, 236
+        if self.nazwa == "trener":
+            d, w, f = self.trener()
+            return (SZER_T if self.osobny else self.szer_t), ((58 if f else 0) + len(w) * W_WIERSZ + (54 if d.get("naj") else 2)) if w else 54
+        s = sum(self.szer_kol(k) + 6 for k in self.u["kol"]) + 4
+        h = sum(len(w) * W_WIERSZ + (W_WIERSZ + 2 if k else 0) for k, w in self.grupy())
+        return max(240 if self.osobny or not self.duzy else 100, s), max(W_WIERSZ, h) + (18 if self.opisy_kolumn() else 0) + 4
+
+    def sygnatura(self, stan, klucze):
+        """Wszystko, od czego zależy obraz wolnego okienka. repr robi kopię, więc późniejsze zmiany w tych samych obiektach też widać."""
+        pola = sorted(set(self.u.get("gora") or ()) | set(self.u.get("stopka") or ()))
+
+        def wart(k):
+            v = dict.get(stan, k)
+            # Z "info" okienko pokazuje tylko pola swoich belek, a reszta (zegar, delta) zmienia się co chwilę
+            return {f: v.get(f) for f in pola} if k == "info" and isinstance(v, dict) and not motyw.wlaczony(self) else v
+        return repr(([(k, wart(k)) for k in sorted(klucze)], self.size(), self.devicePixelRatioF(), self.sk, self.duzy,
+                     self.osobny, self.skala_t, self.chwytny, self.u, self.prz, self.mysz, self.przewin, self.isVisible()))
+
+    def bez_zmian(self, stan):
+        """Wolne okienko nie maluje się od nowa, gdy nic, co pokazuje, się nie zmieniło."""
+        s = self.stan
+        return (self.nazwa in WOLNE and isinstance(s, Sledz) and bool(s.czyt) and self.podpis is not None
+                and self.sygnatura(stan, s.czyt) == self.podpis)
+
+    def przyjmij(self, stan):
+        self.stan = Sledz(stan) if self.nazwa in WOLNE else stan
+
+    def ustaw(self, stan):
+        if self.bez_zmian(stan):
+            return
+        self.przyjmij(stan)
+        if "kol" in self.u:
+            cel = next((r.get("i") for k in stan.get("wyniki") or [] for r in k["wiersze"] if r.get("cel")), None)
+            if cel != self.prz_cel or self.prz and time.monotonic() - self.prz_t > WROC:
+                self.prz, self.prz_cel = {}, cel  # kliknięte auto albo chwila bez przewijania: z powrotem na środek
+        self.uloz()
+        self.kursor()
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        try:
+            if self.nazwa in ("mapa", "kontrola"):
+                self.maluj_zywo(p)
+            else:
+                self.maluj(p)
+        except Exception as e:  # niedokończone malowanie zamknęłoby cały program
+            self.podpis = None
+            if repr(e) != self.blad:
+                self.blad = repr(e)
+                traceback.print_exc()
+        else:
+            if isinstance(self.stan, Sledz):
+                self.podpis = self.sygnatura(self.stan, self.stan.czyt)
+        finally:
+            p.end()
+
+    def maluj_zywo(self, p):
+        """Mapa odświeża się z każdą klatką gry, więc wszystko poza autami jest raz gotowym obrazkiem."""
+        d = self.devicePixelRatioF()
+        kl = (self.size(), d, self.skala(), self.chwytny, self.przewin, self.pod(self.mysz), str(self.u))
+        if not (self.obraz and self.obraz[0] is self.stan and self.obraz[1] == kl):
+            o = QPixmap(math.ceil(self.width() * d), math.ceil(self.height() * d))
+            o.setDevicePixelRatio(d)
+            o.fill(Qt.transparent)
+            q = QPainter(o)
+            try:
+                self.maluj(q)
+            finally:
+                q.end()
+            self.obraz = (self.stan, kl, o)
+        p.drawPixmap(0, 0, self.obraz[2])
+        if self.mapa_t and self.stan:
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setTransform(self.mapa_t[0])
+            self.maluj_auta(p, *self.mapa_t[1:])
+
+    def maluj(self, p):
+        p.setRenderHint(QPainter.Antialiasing)
+        p.scale(self.skala(), self.skala())
+        self.wiersze, self.mapa_t = [], None
+        if motyw.wlaczony(self):  # wygląd Kompakt: własne rysowanie, te same dane i kliknięcia
+            p.translate(MX, MY)
+            motyw.maluj(self, p)
+            return
+        w, h = self.rozmiar()
+        if self.osobny:
+            # W pełni przezroczyste miejsca Windows przepuszcza, więc zostaje ślad tła, który da się złapać myszą
+            karta(p, w + 2 * MX, h + 2 * MY, max(self.u["tlo"] / 100, .008 if self.chwytny else 0))
+            p.translate(MX, MY)
+        (w, h), (gora, stopka), glowa = self.tresc(), self.belki(), self.glowa()
+        dane = self.stan.get("info") or {}
+        if glowa:
+            x = 2
+            if (self.osobny or self.tytul_w) and self.u["tytul"]:
+                t = NAZWY[self.nazwa].upper()
+                pisz(p, 16, True, EXO)
+                tekst(p, QRectF(2, 0, w - 4, 25), t, ZOLTY)
+                x += szer_pisma(EXO, 16, t, True) + 10
+            x, y = (2, 25) if glowa > H_TYT else (x, 4)
+            belka(p, x, y, w - x - 2, gora, dane, False)
+            p.translate(0, glowa)
+        if stopka:
+            p.fillRect(QRectF(0, h, w, 1), QColor(MGLA))
+            belka(p, 0, h + 2, w, stopka, dane, True)
+        pisz(p, 13)
+        if not self.stan:
+            if self.duzy:  # na środku zakładki, wszędzie tą samą czcionką
+                p.resetTransform()
+                p.scale(self.sk, self.sk)
+                pisz(p, 18, False, POLG)
+                tekst(p, QRectF(0, 0, self.width() / self.sk, self.height() / self.sk), CZEKAM, SZARY, 2)
+            else:
+                pisz(p, 14, False, POLG)
+                tekst(p, QRectF(0, 0, w, h), CZEKAM, SZARY, 2)
+        elif self.nazwa == "mapa":
+            self.maluj_mape(p, w, h)
+        elif self.nazwa == "kontrola":
+            self.maluj_kontrole(p, w, h)
+        elif self.nazwa == "strategia":
+            self.maluj_paliwo(p, w)
+        elif self.nazwa == "pogoda":
+            self.maluj_pogode(p, w)
+        elif self.nazwa == "opony":
+            self.maluj_opony(p, w)
+        elif self.nazwa == "szkody":
+            maluj_szkody(p, w, self.stan.get("szkody") or {})
+        elif self.nazwa == "trener":
+            self.maluj_trenera(p, w)
+        elif self.nazwa == "pit":
+            maluj_pit(p, w, self.stan)
+        else:
+            self.maluj_tabele(p, w)
+
+    # --- paliwo i pogoda -----------------------------------------------------------
+    def bloki_paliwa(self):
+        """Części pełnego układu. Zakładka w głównym oknie ma miejsce, więc pokazuje zawsze wszystko."""
+        u = self.u if self.osobny else dict.fromkeys(("stan", "zuz", "prog", "zasieg"), True)
+        w = [(x, f) for x, f, jest in ((216, self.paliwo_stan, u["stan"]), (294 if u["zuz"] else 190, self.paliwo_zuzycie, u["zuz"] or u["prog"]), (94, self.paliwo_zasieg, u["zasieg"])) if jest]
+        return w or [(216, self.paliwo_stan)]
+
+    @staticmethod
+    def kol_wartosci(o, v):
+        if o == 'Short to the finish':
+            return ZIEL if v.startswith("0 ") else TXT
+        if o == 'Pit no later than':
+            return CZERW if v == 'now' else ZOLTY if v == 'in 1 lap' else ZIEL if v == 'not needed' else TXT
+        if o == 'Rain' and v != 'none' or o == 'Wet tires' and v == 'allowed':
+            return NIEB
+        if o == 'Flag':
+            return next((k for n, k in (('ellow', ZOLTY), ("lue", NIEB), ("Red", CZERW), ('lack', CZERW), ('eatball', CZERW))
+                         if n in v), TXT)
+        return TXT
+
+    def maluj_paliwo(self, p, szer):
+        st = self.stan
+        d = st.get("paliwo_g") or {}
+        if st.get("spotuje") and not st.get("kolega") or not d:
+            # Gra nie pokazuje paliwa nikomu poza kierowcą, więc zera byłyby kłamstwem
+            h = self.tresc()[1]
+            maly = h < PAL_H or szer < 300
+            pole(p, QRectF(0, 0, szer, h), MGLA, 5)
+            pisz(p, 12 if maly else 13)
+            p.setPen(QColor(SZARY))
+            p.drawText(QRectF(8, 2, szer - 16, h - 4), Qt.AlignVCenter | Qt.AlignHCenter | Qt.TextWordWrap,
+                       "Waiting for the driver's data" if maly else
+                       "Waiting for the driver's data.\nThe sim only shows fuel to the driver. Both of you need to turn on “Team data” in the settings, enter the same password and run the same version of the app.")
+            return
+        if self.tytul_w:
+            self.paliwo_zuzycie(p, 0, szer, d)
+        elif self.osobny and self.u["uklad"] == "poziomy":
+            self.paliwo_poziomo(p, szer, d)
+        elif self.osobny and self.u["uklad"] == "kompakt":
+            self.paliwo_kompakt(p, szer, d)
+        else:
+            bl = self.bloki_paliwa()
+            x, k = 0.0, (szer - 6 * (len(bl) - 1)) / sum(a for a, _ in bl)
+            for a, f in bl:
+                f(p, x, a * k, d)
+                x += a * k + 6
+        if not self.tytul_w and (not self.osobny or self.u["stinty"]):
+            self.pasek_stintow(p, QRectF(0, self.tresc()[1] - 16, szer, 16), d)
+
+    def pole_paliwa(self, k, d):
+        """(podpis, wartość, jednostka, kolor) jednego pola."""
+        podp, j, c = POLA_PAL[k][0], "", TXT
+        wie = {"ost": 0, "sr": 1, "maks": 2}
+        if k == "okr":
+            v = f"{d['okr']}{self.razem_okr(d)}"
+        elif k == "czas":
+            v = d["czas"]
+        elif k == "paliwo":
+            v, j = self.liczba(d["paliwo"], 1), "L"
+        elif k == "starczy":
+            st = d["starczy"]
+            v, j = self.liczba(st, 1), 'laps'
+            c = TXT if st is None or d["ile"] and st >= d["ile"] else CZERW if st <= OST_OKR else ZOLTY if st <= OST_OKR + 2 else TXT
+        elif k in ("dolej", "wiecej"):
+            v, j = self.litry(d[k], d), "L"
+            c = ZOLTY if k == "wiecej" else TXT
+        elif k == "zjazd":
+            zj = d["zjazd"]
+            v = "–" if d["starczy"] is None else "no" if zj is None else 'now' if not zj or zj < d["okr"] else str(zj)
+            c = CZERW if zj is not None and zj <= d["okr"] else TXT
+        elif k == "postoje":
+            v = "–" if d["postoje"] is None else str(d["postoje"])
+        elif k == "zapas":
+            v, j = self.liczba(d.get("rezerwa"), 1), "L"
+        elif k in wie:
+            v, j = self.liczba(d["wiersze"][wie[k]][1]), "L"
+        elif k == "prognoza":
+            v, j, o = self.liczba(d["prognoza"]), "L", d["ost"]
+            c = TXT if not d["prognoza"] or not o else CZERW if d["prognoza"] > o * 1.01 else ZIEL if d["prognoza"] < o * .99 else TXT
+        elif k == "meta":
+            x = d["wiersze"][1][4]
+            v, j, c = self.liczba(x, 1), "L", TXT if x is None else CZERW if x < 0 else ZIEL
+        elif k == "stint":
+            kto = (self.stan.get("kolega") or {}).get("kto")
+            v = kto or dict(self.stan.get("strategia") or []).get("Stint", "–").split(" · ")[0]
+            podp = 'DRIVING' if kto else podp
+        else:
+            z = next((z for z in d["zasieg"] if z[1] == int(k[1])), None)
+            podp = f'LAP {z[0]}  {podp}' if z else podp + ' LAP'
+            v, sr = self.liczba(z[2]) if z else "–", d["wiersze"][1][1]
+            c = ZIEL if z and sr and z[2] >= sr * .92 else TXT
+        return podp, v, j, c
+
+    @staticmethod
+    def kolor_baku(d):
+        """Od zielonego przez żółty i pomarańczowy do czerwonego, który zaczyna się dwa okrążenia przed pustym bakiem."""
+        bak, f, st = d["bak"], d["paliwo"], d["starczy"]
+        if not bak:
+            return ZIEL
+        kon = min(.8, OST_OKR * f / st / bak) if st and f else .08
+        u = (f / bak - kon) / (1 - kon)
+        if u <= 0 or st is not None and st <= OST_OKR:
+            return CZERW
+        prog = ((0, CZERW), (.12, "#ff8a3d"), (.35, ZOLTY), (.6, ZIEL), (9, ZIEL))
+        for (a, ka), (b, kb) in zip(prog, prog[1:]):
+            if u <= b:
+                return mieszaj(ka, kb, (u - a) / (b - a))
+        return ZIEL
+
+    def pasek_paliwa(self, p, x, y, w, d):
+        """Ile paliwa jest w baku: pełny pasek to pełny bak. Miga, gdy trzeba zjechać."""
+        u = max(0.0, min(1.0, d["paliwo"] / d["bak"])) if d["bak"] else 0
+        miga = d["starczy"] is not None and d["starczy"] <= OST_OKR and d["zjazd"] is not None
+        pole(p, QRectF(x, y, w, 6), PANEL2, 3)
+        if miga:
+            pole(p, QRectF(x, y, w, 6), "#40ff5f5f", 3)  # prawie pusty pasek też ma być widać
+            p.setOpacity(.675 + .325 * math.cos(time.monotonic() * 2 * math.pi / 1.4))
+        if u > .005:
+            pole(p, QRectF(x, y, max(6, w * u), 6), self.kolor_baku(d), 3)
+        p.setOpacity(1)
+        if miga and not self.mig.isActive():
+            self.mig.start()
+
+    def pasek_stintow(self, p, r, d):
+        """Cały wyścig od startu do mety: odcinki to stinty, liczby to okrążenia zjazdu."""
+        pole(p, r, MGLA, 4)
+        pisz(p, 10, False, POLG)
+        st, gdzie, meta = d.get("stinty"), d.get("gdzie") or 0, d["razem"]
+        if st is None or not meta or meta <= 0:
+            zj = d["zjazd"]
+            tekst(p, r, 'Stints will appear after the first laps' if d["starczy"] is None else f'Pit after lap {zj}' if zj else "", SZARY, 2)
+            return
+        gr = [0.0] + sorted({round(q, 2) for q in d.get("pity") or [] if .3 < q < gdzie}) + [q for q in st if gdzie < q < meta] + [meta]
+        X = lambda q: r.x() + r.width() * min(1.0, q / meta)
+        for a, b in zip(gr, gr[1:]):
+            q = QRectF(X(a), r.y(), max(2, X(b) - X(a) - (2 if b < meta else 0)), r.height())
+            teraz = a <= gdzie < b
+            pole(p, q, "#26ffffff" if teraz else "#14ffffff", 3)
+            if gdzie > a:
+                pole(p, QRectF(q.x(), q.y(), max(2, min(q.width(), X(gdzie) - q.x())), q.height()), "#4d34d673" if teraz else "#2634d673", 3)
+            if b > gdzie:
+                t = f"{round(b)}"
+                t = next((x for x in (('FINISH ' if b == meta else "PIT ") + t, t) if szer_pisma(POLG, 10, x) + 8 < q.width()), "")
+                tekst(p, q.adjusted(0, 0, -5, 0), t, TXT if teraz else SZARY, 1)
+        p.fillRect(QRectF(min(r.right() - 2, X(gdzie) - 1), r.y() - 2, 2, r.height() + 4), QColor(TXT))
+
+    def paliwo_poziomo(self, p, szer, d):
+        """Jeden rząd pól."""
+        pola = self.u["pola"]
+        k = (szer - 4 * (len(pola) - 1)) / sum(POLA_PAL[q][1] for q in pola)
+        x = 0.0
+        for q in pola:
+            podp, v, j, c = self.pole_paliwa(q, d)
+            s = POLA_PAL[q][1] * k
+            self.kafel(p, QRectF(x, 0, s, 44), podp, v, j, c, 16)
+            x += s + 4
+        if self.u["pasek"]:
+            self.pasek_paliwa(p, 2, 49, szer - 4, d)
+
+    def paliwo_kompakt(self, p, szer, d):
+        """Wąska lista: podpis i wartość."""
+        pola, y = self.u["pola"], 3
+        pole(p, QRectF(0, 0, szer, self.tresc()[1]), MGLA, 5)
+        if self.u["pasek"]:
+            self.pasek_paliwa(p, 8, 7, szer - 16, d)
+            y += 12
+        for n, q in enumerate(pola):
+            podp, v, j, c = self.pole_paliwa(q, d)
+            if n % 2:
+                p.fillRect(QRectF(3, y, szer - 6, 21), QColor("#08ffffff"))
+            b = szer_pisma(POLG, 10, j) + 4 if j and v != "–" else 0
+            pisz(p, 10, False, POLG)
+            tekst(p, QRectF(8, y, 90, 21), podp, ZOLTY if c == ZOLTY else SZARY)
+            if b:
+                tekst(p, QRectF(szer - 8 - b, y + 1, b, 20), j, SZARY, 1)
+            pisz(p, 13, False, POLG)
+            tekst(p, QRectF(szer * .4, y, szer * .6 - 8 - b, 21), v, c, 1)
+            y += 21
+
+    @staticmethod
+    def liczba(v, m=2):
+        return "–" if v is None else f"{v:.{m}f}".replace("-", "−")
+
+    def litry(self, v, d):
+        """Tyle miejsc po przecinku, ile ma skok tankowania w grze."""
+        return self.liczba(v, 2 if d.get("krok") == .25 else 0 if d.get("krok") == 1 else 1)
+
+    def kafel(self, p, r, podp, v, jedn="", kol=TXT, px=17):
+        """Pole z małym podpisem i dużą liczbą."""
+        pole(p, r, "#12ffffff", 4)
+        while px > 11 and szer_pisma(POLG, px, v) + (szer_pisma(POLG, 10, jedn) + 4 if jedn else 0) > r.width() - 8:
+            px -= 1
+        pisz(p, 10, False, POLG)
+        tekst(p, QRectF(r.x() + 2, r.y() + 5, r.width() - 4, 14), podp, kol if kol == ZOLTY else SZARY, 2)
+        a = szer_pisma(POLG, px, v) + 2
+        b = szer_pisma(POLG, 10, jedn) + 4 if jedn and v != "–" else 0
+        x, y = r.x() + (r.width() - a - b) / 2, r.y() + 19
+        pisz(p, px, False, POLG)
+        tekst(p, QRectF(x, y, a, r.height() - 23), v, kol)
+        if b:
+            pisz(p, 10, False, POLG)
+            tekst(p, QRectF(x + a, y + 3, b, r.height() - 23), jedn, SZARY)
+
+    @staticmethod
+    def razem_okr(d):
+        if d["razem"] is None:
+            return ""
+        a, b = round(d.get("razem_od") or d["razem"]), round(d["razem"])
+        return f" / {b}" if a == b else f" / {a}–{b}"  # o ostatnim okrążeniu zdecyduje tempo lidera
+
+    def paliwo_stan(self, p, x, w, d):
+        """Okrążenie, czas, bak na tle dystansu i to, co zrobić na najbliższym postoju."""
+        pole(p, QRectF(x, 0, w, 25), MGLA, 5)
+        pisz(p, 13, False, POLG)
+        tekst(p, QRectF(x + 9, 0, w * .6, 25), str(d["okr"]) + self.razem_okr(d), TXT)
+        tekst(p, QRectF(x + w * .4, 0, w * .6 - 9, 25), d["czas"], TXT, 1)
+        pole(p, QRectF(x, 30, w, PAL_H - 30), MGLA, 5)
+        tekst(p, QRectF(x + 9, 34, w / 2, 19), f"{self.liczba(d['paliwo'])} L", TXT)
+        pogodynka(p, "pompa", x + w / 2 - 7, 36, 14)
+        tekst(p, QRectF(x + w / 2, 34, w / 2 - 9, 19), f"{self.liczba(d['starczy'])} laps", TXT, 1)
+        xb, wb, n = x + 9, w - 18, d["postoje"]
+        self.pasek_paliwa(p, xb, 56, wb, d)
+        pisz(p, 10, False, POLG)
+        tekst(p, QRectF(xb, 69, wb / 2, 14), (f"INCL. MARGIN {d['rezerwa']:.1f} L" if d.get("rezerwa") else 'NEXT STOP') if not d.get("form") else f"PACE LAP {('' if d['form'][2] else '~')}{d['form'][1]:.1f} L", SZARY if not d.get("form") else ZOLTY)
+        tekst(p, QRectF(xb + wb / 2, 69, wb / 2, 14), "" if n is None else 'NO STOP' if not n else f'{n} STOP' if n == 1 else
+              f'{n} STOPS' if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14) else f'{n} STOPS', SZARY, 1)
+        kafle = self.u["kafle"]
+        k = (w - 12 - 4 * (len(kafle) - 1)) / len(kafle)
+        for i, q in enumerate(kafle):
+            podp, v, j, c = self.pole_paliwa(q, d)
+            self.kafel(p, QRectF(x + 6 + i * (k + 4), 88, k, 56), podp, v, j, c)
+
+    def paliwo_zuzycie(self, p, x, w, d):
+        """Ostatnie, średnie i największe zużycie, a pod nimi prognoza obecnego okrążenia."""
+        pole(p, QRectF(x, 0, w, PAL_H), MGLA, 5)
+        tab, prog = (self.u["zuz"] or not self.u["prog"], self.u["prog"]) if self.osobny else (True, True)
+        if tab:
+            kol = [(x + 9, w * .27, 0), (x + w * .27, w * .16, 1), (x + w * .43, w * .17, 1), (x + w * .6, w * .18, 1), (x + w * .78, w * .22 - 9, 1)]
+            hw = 23 if prog else 38
+            pisz(p, 10, False, POLG)
+            for (a, b, s), t in zip(kol, ('USAGE', '/LAP', 'LAPS', 'ADD', 'AT FINISH')):
+                tekst(p, QRectF(a, 4 if prog else 8, b, 16), t, SZARY, s)
+            pisz(p, 13, False, POLG)
+            for n, (nazwa, *v) in enumerate(d["wiersze"]):
+                y = (22 if prog else 30) + hw * n
+                if n % 2:
+                    p.fillRect(QRectF(x + 4, y, w - 8, hw), QColor("#08ffffff"))
+                tekst(p, QRectF(kol[0][0], y, kol[0][1], hw), nazwa, TXT)
+                for (a, b, s), q in zip(kol[1:], v):
+                    c = SZARY if q is None else (CZERW if q < 0 else ZIEL) if a == kol[4][0] else TXT
+                    tekst(p, QRectF(a - 4, y, b + 4, hw), self.litry(q, d) if a == kol[3][0] else self.liczba(q), c, 1)
+        if not prog:
+            return
+        r, pr, ost = QRectF(x + 6, 98 if tab else 52, w - 12, 46), d["prognoza"], d["ost"]
+        pole(p, r, "#12ffffff", 4)
+        c = TXT if not pr or not ost else CZERW if pr > ost * 1.01 else ZIEL if pr < ost * .99 else TXT
+        pole(p, QRectF(r.x() + 7, r.y() + 8, 30, 30), "#1a34d673" if c != CZERW else "#1aff5f5f", 5, ZIEL if c != CZERW else CZERW)
+        pogodynka(p, "pompa", r.x() + 14, r.y() + 15, 16)
+        pisz(p, 11, False, POLG)
+        tekst(p, QRectF(r.x() + 46, r.y() + 5, w * .6, 15), 'This lap, projected' if w > 250 else 'Projected', SZARY)
+        pisz(p, 17, False, POLG)
+        t = self.liczba(pr)
+        tekst(p, QRectF(r.x() + 46, r.y() + 20, 80, 22), t, c)
+        pisz(p, 10, False, POLG)
+        if pr:
+            tekst(p, QRectF(r.x() + 50 + szer_pisma(POLG, 17, t), r.y() + 23, 20, 20), "L", SZARY)
+        tekst(p, QRectF(r.x(), r.y() + 7, r.width() - 9, 14), 'last', SZARY, 1)
+        pisz(p, 12, False, POLG)
+        tekst(p, QRectF(r.x(), r.y() + 22, r.width() - 9, 18), f"{self.liczba(ost)} L" if ost else "–", TXT, 1)
+
+    def paliwo_zasieg(self, p, x, w, d):
+        """Ile wolno spalać, żeby pojechać okrążenie, dwa albo trzy dłużej."""
+        pole(p, QRectF(x, 0, w, PAL_H), MGLA, 5)
+        pisz(p, 10, False, POLG)
+        tekst(p, QRectF(x + 7, 4, w - 10, 14), 'FUEL SAVE', SZARY)
+        for n in range(3):
+            r = QRectF(x + 5, 20 + 42 * n, w - 10, 39)
+            pole(p, r, "#12ffffff", 4)
+            if n >= len(d["zasieg"]):
+                tekst(p, r, "–" if d["zasieg"] or d["starczy"] is None else "you'll make it" if n == 1 else "", SZARY, 2)
+                continue
+            okr, k, l = d["zasieg"][n]
+            pisz(p, 10, False, POLG)
+            tekst(p, QRectF(r.x() + 6, r.y() + 2, w, 14), f'LAP {okr}', SZARY)
+            tekst(p, QRectF(r.x(), r.y() + 2, r.width() - 6, 14), f"+{k}", SZARY, 1)
+            sr = d["wiersze"][1][1]
+            pisz(p, 15, False, POLG)
+            t = self.liczba(l)
+            # Do 8 procent mniej da się jeszcze oszczędzić bez dużej straty czasu
+            tekst(p, QRectF(r.x() + 6, r.y() + 16, w, 20), t, ZIEL if sr and l >= sr * .92 else TXT)
+            pisz(p, 10, False, POLG)
+            tekst(p, QRectF(r.x() + 9 + szer_pisma(POLG, 15, t), r.y() + 18, 40, 18), 'L/lap', SZARY)
+
+    def maluj_pogode(self, p, szer):
+        """Cztery pola jak w grze, pod nimi kolejne pomiary, a na dole reszta."""
+        d, g = self.stan.get("pogoda_g") or {}, dict(self.stan.get("pogoda") or [])
+        sz = (szer - 3 * 4) / 4
+        for n, (zn, v, kol) in enumerate((("termometr", d.get("pow") or g.get('Air', "–"), TXT), ("droga", d.get("tor") or g.get('Track', "–"), TXT),
+                                          ("droga", d.get("guma") or "–", TXT), ("krople", d.get("stan") or g.get('Track state', "–"), NIEB if d.get("mokro") else TXT))):
+            r = QRectF(n * (sz + 4), 0, sz, 26)
+            pole(p, r, "#12ffffff", 4)
+            pisz(p, 13, False, POLG)
+            s = min(sz - 26, szer_pisma(POLG, 13, v) + 1)
+            x = r.x() + (sz - s - 18) / 2
+            pogodynka(p, zn, x, 6, 14)
+            tekst(p, QRectF(x + 18, 0, s, 26), v, kol)
+        h = (d.get("hist") or [])[-8:]
+        kw = szer / 8
+        for n, q in enumerate(h):
+            x, teraz = n * kw, n == len(h) - 1
+            if n:
+                p.fillRect(QRectF(x, 36, 1, 160), QColor(MGLA2))
+            pisz(p, 12, False, POLG)
+            tekst(p, QRectF(x, 36, kw, 18), q["t"], ZOLTY if teraz else SZARY, 2)
+            pogodynka(p, "deszcz" if q["deszcz"] > .01 else ("slonce", "slonce_ch", "chmura_sl", "chmura")[max(0, min(3, int(q["niebo"] or 0)))], x + kw / 2 - 14, 56, 28)
+            pisz(p, 13, False, POLG)
+            tekst(p, QRectF(x, 86, kw, 20), f"{q['temp']:.0f} °C", TXT, 2)
+            pisz(p, 11, False, POLG)
+            pogodynka(p, "mzawka", x + kw / 2 - 20, 110, 13)
+            tekst(p, QRectF(x + kw / 2 - 3, 108, kw / 2 + 2, 17), f"{q['deszcz'] * 100:.0f}%", NIEB if q["deszcz"] > .01 else TXT)
+            pogodynka(p, "kropla", x + kw / 2 - 20, 131, 13)
+            tekst(p, QRectF(x + kw / 2 - 3, 129, kw / 2 + 2, 17), f"{q['wilg'] * 100:.0f}%", SZARY)
+            strzalka(p, x + kw / 2 - 12, 160, q["skad"])
+            kier = ("N", "NE", "E", "SE", "S", "SW", "W", "NW")[round(math.degrees(q["skad"]) / 45) % 8]
+            tekst(p, QRectF(x + kw / 2 - 1, 151, kw / 2, 17), kier, TXT)
+            tekst(p, QRectF(x, 170, kw, 17), f"{q['wiatr']:.0f} km/h", SZARY, 2)
+        if len(h) < 4:
+            pisz(p, 12)
+            x = kw * len(h) + 14
+            p.setPen(QColor(SZARY))
+            p.drawText(QRectF(x, 60, szer - x - 4, 110), Qt.AlignVCenter | Qt.AlignLeft | Qt.TextWordWrap,
+                       "The sim doesn't share its forecast with apps. A new reading is added here every 10 minutes of sim time, so you can see where the weather is heading.")
+        p.fillRect(QRectF(0, 206, szer, 1), QColor(MGLA2))
+        x = 4
+        pisz(p, 12, False, POLG)
+        for podp, o in (('Wets', 'Wet tires'), ('Flag', 'Flag'), ('Inc', 'Incidents')):
+            v = str(g.get(o, "–"))
+            a, b = szer_pisma(POLG, 12, podp) + 6, szer_pisma(POLG, 12, v) + 2
+            tekst(p, QRectF(x, 210, a, 22), podp, ZOLTY)
+            tekst(p, QRectF(x + a, 210, min(b, szer - x - a), 22), v, self.kol_wartosci(o, v))
+            x += a + b + 18
+
+    def maluj_opony(self, p, szer):
+        """Temperatury, zużycie i ciśnienia czterech opon w układzie okna Tire Info."""
+        d, s2 = self.stan.get("opony_g") or {}, szer / 2
+        for n, (nazwa, ukl) in enumerate((('LEFT FRONT', '(OMI)'), ('RIGHT FRONT', '(IMO)'), ('LEFT REAR', '(OMI)'), ('RIGHT REAR', '(IMO)'))):
+            x, y = s2 * (n % 2), 84 * (n // 2)
+            q = (d.get("kola") or [{}] * 4)[n]
+            a, b = szer_pisma(EXO, 14, nazwa, True), szer_pisma(POLG, 11, ukl)
+            pisz(p, 14, True, EXO)
+            tekst(p, QRectF(x + (s2 - a - b - 5) / 2, y, a + 2, 20), nazwa, ZOLTY)
+            pisz(p, 11, False, POLG)
+            tekst(p, QRectF(x + (s2 - a - b - 5) / 2 + a + 5, y, b + 2, 20), ukl, SZARY)
+            pisz(p, 13, False, POLG)
+            for m in range(3):
+                r = QRectF(x + s2 / 3 * m, y + 20, s2 / 3, 20)
+                t, u = (q.get("temp") or [None] * 3)[m], (q.get("zuz") or [None] * 3)[m]
+                tekst(p, r, "–" if t is None else f"{t:.0f}C", TXT, 2)
+                tekst(p, r.translated(0, 20), "–" if u is None else f"{u * 100:.0f}%", TXT if u is None or u >= .75 else ZOLTY if u >= .5 else CZERW, 2)
+            tekst(p, QRectF(x, y + 63, s2, 18), f"{q['cis']:.0f} kPa" if q.get("cis") else "–", TXT, 2)
+            p.fillRect(QRectF(x, y + 61, s2, 1), QColor(MGLA2))
+        pisz(p, 12, False, POLG)
+        tekst(p, QRectF(0, 168, szer, 20), 'Data from the last stop' + (f"  ·  tires have {d['okr']} {'lap' if d['okr'] == 1 else 'laps'}" if d.get("okr") is not None else ""), SZARY, 2)
+
+    # --- tabele ----------------------------------------------------------------
+    def maluj_tabele(self, p, szer):
+        y, kol, self.pola_kl = 0, self.u["kol"], []
+        if self.opisy_kolumn():
+            pisz(p, 10, False, POLG)
+            x = 0
+            for k in kol:
+                tekst(p, QRectF(x, y, self.szer_kol(k), 16), KOL[k][0], SZARY, KOL[k][3])
+                x += self.szer_kol(k) + 6
+            y += 18
+        for kl, wiersze in self.grupy():
+            y0, klucz = y, kl["nazwa"] if kl else next(iter(self.calosc), "")
+            if kl:
+                barwa, ksz = klasa(kl["kolor"])
+                pole(p, QRectF(0, y + 1, szer, W_WIERSZ), MGLA, 4)
+                znacznik(p, 12, y + 12, barwa, ksz)
+                pisz(p, 13, True, EXO)
+                tekst(p, QRectF(26, y + 1, szer / 2, W_WIERSZ), kl["nazwa"], ZOLTY)
+                pisz(p, 11, False, POLG)
+                tekst(p, QRectF(4, y + 1, szer - 10, W_WIERSZ), f"SoF {kl['sof']}" if kl["sof"] else "", SZARY, 1)
+                y += W_WIERSZ + 2
+            if wiersze:
+                h = len(wiersze) * W_WIERSZ
+                if kol[0] == "poz":
+                    pole(p, QRectF(0, y, 26, h), MGLA, 4)
+                if kol[-1] not in ("kier", "nr", "lic", "ir", "poz", "opona"):
+                    s = self.szer_kol(kol[-1]) + 6
+                    pole(p, QRectF(szer - s - 2, y, s + 2, h), MGLA, 4)
+            for n, w in enumerate(wiersze):
+                self.wiersze.append((p.transform().mapRect(QRectF(0, y, szer, W_WIERSZ)), w.get("i")))
+                self.wiersz(p, y, szer, w)
+                y += W_WIERSZ
+            pole_ = p.transform().mapRect(QRectF(0, y0, szer, y - y0))
+            self.pola_kl.append((pole_, klucz))
+            cala = self.calosc.get(klucz, ([], []))[0]
+            if wiersze and len(cala) > len(wiersze) and (self.prz.get(klucz) or self.mysz and self.chwytny and pole_.contains(self.mysz)):
+                h, od = len(wiersze) * W_WIERSZ, next((n for n, x in enumerate(cala) if x is wiersze[-1]), 0) + 1 - len(wiersze)
+                pole(p, QRectF(szer - 3, y - h, 3, h), "#30ffffff", 1.5)
+                pole(p, QRectF(szer - 3, y - h + h * od / len(cala), 3, max(12, h * len(wiersze) / len(cala))), ZOLTY, 1.5)
+
+    def wiersz(self, p, y, szer, w):
+        kol, hw = self.u["kol"], W_WIERSZ
+        if w["ja"]:
+            ost = self.szer_kol(kol[-1]) + 8 if KOL[kol[-1]][3] == 1 else 0
+            pole(p, QRectF(0, y, szer - ost, hw), "#26ffcc00", 4)
+        elif w.get("cel"):  # auto, które oglądasz
+            pole(p, QRectF(0, y, szer, hw), "#48509cff", 4)
+        if self.mysz and self.klikalny() and self.wiersze[-1][0].contains(self.mysz):
+            pole(p, QRectF(0, y, szer, hw), "#40ffcc00" if w["ja"] else "#504c97ff", 4, AKC2)
+        x = 0
+        # Relative jak w iRacing: czerwony = wyprzedza cię o okrążenie, niebieski = dublowany, przygaszony = w boksie
+        rel = self.nazwa == "relative"
+        blady = .42 if rel and w["boks"] and not w["ja"] else 1
+        p.setOpacity(blady)
+        glowny = SZARY if w["boks"] and not rel and not w["ja"] else TXT
+        if rel and not w["boks"] and not w["ja"]:
+            glowny = CZERW if w["okr_roznica"] > 0 else NIEB if w["okr_roznica"] < 0 else TXT
+        barwa, ksz = klasa(w["klasa_kolor"])
+        for n, k in enumerate(kol):
+            s = self.szer_kol(k)
+            r = QRectF(x, y, s, hw)
+            x += s + 6
+            v = w.get(k, "")
+            if k == "poz":
+                q = QRectF(r.x(), y, 26, hw)
+                if w["ja"]:
+                    pole_lewe(p, q, ZOLTY)
+                if w.get("radio"):  # mówi na czacie głosowym: zamiast pozycji głośnik
+                    ikona(p, "radio", q.center().x() - 8, y + (hw - 16) / 2)
+                else:
+                    pisz(p, 13, False, POLG)
+                    tekst(p, q, v, "#4a3c00" if w["ja"] else TXT, 2)
+            elif k == "nr":
+                xl = r.x() + 5
+                g = QLinearGradient(xl, 0, xl + 34, 0)
+                for u, al in ((0, .5), (1, 0)):
+                    c = QColor(barwa)
+                    c.setAlphaF(al)
+                    g.setColorAt(u, c)
+                p.fillRect(QRectF(xl, y, 34, hw), g)
+                p.fillRect(QRectF(xl - 1.5, y, 3, hw), QColor(barwa))
+                znacznik(p, xl, y + hw / 2, barwa, ksz)
+                pisz(p, 12, False, POLG)
+                sn = szer_pisma(POLG, 12, v)
+                tekst(p, r, v, TXT, 1)
+                tekst(p, QRectF(r.right() - sn - 9, y, 9, hw), "#", mieszaj(barwa, "#ffffff", .12).name())
+            elif k in ("lic", "ir"):
+                obok = kol[n - 1] if k == "ir" and n else ""
+                if obok == "lic" and w.get("lic"):
+                    continue  # narysowane razem z licencją
+                razem = k == "lic" and n + 1 < len(kol) and kol[n + 1] == "ir"
+                if v and not (k == "ir" and v == "–"):
+                    self.licencja(p, r.adjusted(0, 0, self.szer_kol("ir") + 6 if razem else 0, 0), w, k == "lic", k == "ir" or razem, *(self.ramka() if razem else (False, False)))
+            elif k == "opona":
+                if v:
+                    ikona_opony(p, r.center(), v == "mokra")
+            elif k == "kier":
+                if w.get("kamera"):
+                    ikona(p, "kamera", r.left(), y + 3)
+                    r = r.adjusted(20, 0, 0, 0)
+                p.setOpacity(1)
+                for kod in reversed(ikony(w) if self.u["ikony"] else []):
+                    r = r.adjusted(0, 0, -szer_ikony(kod) - 4, 0)
+                    ikona(p, kod, r.right() + 4, y + 3)
+                p.setOpacity(blady)
+                pisz(p, 13, False, POLG)
+                tekst(p, r, w["pelne"] if self.u["pelne"] else v, glowny)
+            else:
+                kolor = SZARY if k == "okr" or v in ("–", "meta") else TXT
+                if k == "zm" and v not in ("", "–"):
+                    kolor = ZIEL if v.startswith("+") else CZERW if v[:1] in "-−" else SZARY
+                elif k == "zjazd" and v in ("in pits", "soon"):
+                    kolor = ZOLTY
+                elif k in ("t_aleja", "t_boks") and w.get("aleja_trwa" if k == "t_aleja" else "boks_trwa"):
+                    kolor = ZOLTY
+                elif k in ("ost", "naj"):
+                    kolor = KOL_CZASU.get(w.get(k + "_kolor"), FIOLET if k == "naj" and w.get("rekord") else kolor)
+                elif k == "luka" and not w.get("srodek", w["ja"]):
+                    t = w.get("luka_trend") or 0
+                    kolor = kol_trendu(t, TXT)
+                    if t:
+                        trojkat(p, r.left() + 3, r.center().y(), (t > 0) != v.startswith("+"), kolor)  # ▼ = luka maleje
+                pisz(p, 12, any(c.isdigit() for c in v), MONO if any(c.isdigit() for c in v) else POLG)
+                tekst(p, r, v, kolor, KOL[k][3])
+        p.setOpacity(1)
+
+    @staticmethod
+    def licencja(p, r, w, lic, ir, auto=False, zm=False):
+        """Ramka w kolorze licencji: litera, Safety Rating i iRating, jak w tabelach gry."""
+        k = QColor(w["lic_kolor"])
+        ciemna = k.lightness() < 60
+        pole(p, r.adjusted(0, 2, 0, -2), mieszaj(TLO, k, .28), 5, "#9a9aa2" if ciemna else k)
+        nap = "#e4e4e8" if ciemna else mieszaj(k, "#ffffff", .42).name()
+        pisz(p, 11, False, POLG)
+        r = r.adjusted(7, 0, -6, 0)
+        if auto:
+            ikona_auta(p, r.x(), r.center().y(), nap)
+            r.setLeft(r.x() + 18)
+            pisz(p, 11, False, POLG)
+        if zm:  # jak w podsumowaniu wyścigu: A 2.51 +0.11 6204 +31
+            for v, q, str_ in ((w.get("zm_sr"), QRectF(r.x() + 44, r.y(), 34, r.height()), 0), (w.get("zm"), QRectF(r.right() - 30, r.y(), 30, r.height()), 1)):
+                if v and v != "–":
+                    tekst(p, q, v, nap if not v.strip("+-−0,.") else "#ff6b6b" if v[0] in "-−" else "#4be36e", str_)
+            r.setRight(r.right() - 33)
+        if lic:
+            a, _, b = w["lic"].partition(" ")
+            tekst(p, r, a, nap)
+            tekst(p, QRectF(r.x() + 15, r.y(), 30, r.height()) if ir else r, b, nap, 0 if ir else 1)
+        if ir:
+            tekst(p, r, w.get("ir_p") or w["ir"], nap, 1 if lic else 2)
+
+    # --- trener --------------------------------------------------------------
+    def trener(self):
+        """(dane, wiersze do pokazania, wiersz, na którym trzeba się skupić albo None)."""
+        d = self.stan.get("trener") or {}
+        w = (d.get("wiersze") or []) if d.get("wl", True) else []
+        return d, w[:self.u["ile"]], next((x for x in w if x["k"] == d.get("fokus")), None)
+
+    def maluj_trenera(self, p, szer):
+        d, wiersze, fokus = self.trener()
+        if not wiersze:
+            p.setPen(QColor(SZARY))
+            t = d.get("stan") or 'Waiting for laps' if d.get("wl", True) else 'Coach is off. Turn it on in the settings or say “coach on”'
+            p.drawText(QRectF(2, 4, szer - 4, 46), Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap, t)
+            return
+        y = 0
+        if fokus:
+            pole(p, QRectF(0, 0, szer, 50), MGLA, 5)
+            pole(p, QRectF(0, 8, 4, 34), ZOLTY, 2)
+            pisz(p, 12)
+            tekst(p, QRectF(14, 5, szer - 80, 19), 'Focus: ' + fokus["nazwa"], SZARY)
+            tekst(p, QRectF(szer - 66, 5, 56, 19), {"lewy": "left", "prawy": "right"}.get(fokus["kier"], ""), SZARY, 1)
+            pisz(p, 16, True, EXO)
+            r = fokus["rada"]
+            tekst(p, QRectF(14, 23, szer - 24, 22), r[:1].upper() + r[1:], ZOLTY)
+            y = 58
+        naj = max(.3, max(x["strata"] for x in wiersze))
+        for n, x in enumerate(wiersze):
+            jest = fokus and x["k"] == fokus["k"]
+            if jest:
+                pole(p, QRectF(0, y, szer, W_WIERSZ), "#26ffcc00", 4)
+            elif n % 2:
+                pole(p, QRectF(0, y, szer, W_WIERSZ), "#08ffffff", 0)
+            kol, s, nr = ZOLTY if jest else TXT, max(0.0, x["strata"]), str(x["nr"])
+            pisz(p, 12, True, MONO)
+            tekst(p, QRectF(2, y, 38, W_WIERSZ), nr, kol, 1)
+            # Numer ma własną kolumnę, więc w nazwie już go nie powtarzamy
+            t = x["nazwa"]
+            if nr:
+                t = re.sub(f'^Turn {re.escape(nr)}( · |$)', "", t)
+            pisz(p, 12)
+            tekst(p, QRectF(48, y, 108, W_WIERSZ), t or {"lewy": "left", "prawy": "right"}.get(x["kier"], ""), kol if jest else SZARY)
+            pole(p, QRectF(162, y + 8, 40, 6), PANEL2, 3)
+            u = min(1.0, s / naj)
+            barwa = CZERW if s >= .2 else ZOLTY if s >= .1 else ZIEL
+            if u > .08:
+                pole(p, QRectF(162, y + 8, max(6, 40 * u), 6), barwa, 3)
+            pisz(p, 12, False, MONO)
+            tekst(p, QRectF(204, y, 54, W_WIERSZ), f"{s:.{1 if s >= .095 else 2}f} s", kol, 1)
+            pisz(p, 12)
+            tekst(p, QRectF(268, y, szer - 272, W_WIERSZ), x["rada"], kol if jest or s >= .1 else SZARY)
+            y += W_WIERSZ
+        if d.get("naj"):
+            s = (szer - 16) / 3
+            for n, (t, k) in enumerate((('Last', "ost"), ('Best', "naj"), ('Optimal', "idealny"))):
+                if d.get(k):
+                    r = QRectF(n * (s + 8), y + 8, s, 42)
+                    pole(p, r, MGLA, 5)
+                    pisz(p, 14, True, MONO)
+                    tekst(p, r.adjusted(2, 3, -2, -17), czas_okr(d[k]),
+                          ZIEL if k == "naj" or k == "ost" and d[k] <= d["naj"] else TXT, 2)
+                    pisz(p, 11)
+                    tekst(p, r.adjusted(2, 23, -2, -3), t, SZARY, 2)
+
+    # --- mapa ----------------------------------------------------------------
+    def tor_na_ekranie(self, pkt, w, h, br, dol):
+        """Punkty i ścieżka toru w pikselach. Liczone raz, dopóki nie zmieni się mapa ani ustawienia."""
+        kl = (id(pkt), tuple(pkt[len(pkt) // 3]) if pkt else None, len(pkt or ()), w, h, br, dol, self.u["obrot"], self.u["odbicie"])
+        if self.ksztalt[0] == kl:
+            return self.ksztalt[1:]
+        if pkt:
+            a = math.radians(self.u["obrot"])
+            s = -1 if self.u["odbicie"] else 1
+            # Oś y ekranu rośnie w dół, a północ ma być u góry
+            q = [(s * x * math.cos(a) - y * math.sin(a), -(s * x * math.sin(a) + y * math.cos(a))) for x, y in pkt]
+        else:
+            q = [(1.5 * math.sin(math.pi * i / 90), -math.cos(math.pi * i / 90)) for i in range(180)]
+        x0, x1 = min(i[0] for i in q), max(i[0] for i in q)
+        y0, y1 = min(i[1] for i in q), max(i[1] for i in q)
+        k = min((w - br) / max(1e-6, x1 - x0), (h - br - dol) / max(1e-6, y1 - y0))
+        ox, oy = w / 2 - k * (x0 + x1) / 2, (h - dol) / 2 - k * (y0 + y1) / 2
+        q = [(ox + k * x, oy + k * y) for x, y in q]
+        t = QPainterPath(QPointF(*q[0]))
+        for i in q[1:]:
+            t.lineTo(*i)
+        t.closeSubpath()
+        self.ksztalt = (kl, q, t)
+        return q, t
+
+    def maluj_mape(self, p, w, h):
+        m = self.stan.get("mapa") or {}
+        pkt = m.get("pkt")
+        zakr = (m.get("zakrety") or []) if self.u["zakrety"] else []
+        # Numery zakrętów potrzebują miejsca na zewnątrz toru
+        q, t = self.tor_na_ekranie(pkt, w, h, 62 if zakr else 36, 0 if pkt else 34)
+        p.setBrush(Qt.NoBrush)
+        for kolor, gr in (("#101014", 14), ("#55555d", 9), ("#f2f2f3", 2.4)):
+            p.setPen(QPen(QColor(kolor), gr, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.drawPath(t)
+
+        def kreska(pct, kolor, dl, gr):
+            a, b = miejsce(q, pct), miejsce(q, pct + .006)
+            d = math.hypot(b[0] - a[0], b[1] - a[1]) or 1
+            nx, ny = -(b[1] - a[1]) / d * dl, (b[0] - a[0]) / d * dl
+            p.setPen(QPen(QColor(kolor), gr, Qt.SolidLine, Qt.FlatCap))
+            p.drawLine(QPointF(a[0] - nx, a[1] - ny), QPointF(a[0] + nx, a[1] + ny))
+        if self.u["sektory"]:
+            for i in m.get("sektory") or []:
+                if i > 0:
+                    kreska(i, AKC2, 6, 2)
+        kreska(0, ZOLTY, 9, 3)
+        kl = (self.ksztalt[0], tuple((x[0], x[1]) for x in zakr))
+        if self.num_miejsca[0] != kl:
+            self.num_miejsca = (kl, rozstaw_numery(q, zakr, w, h))
+        lacz = QColor(SZARY)
+        lacz.setAlpha(150)
+        for (pct, nr, fokus), (x, y) in zip([z for z in zakr if str(z[1])], self.num_miejsca[1]):
+            x0, y0 = miejsce(q, pct)
+            d = math.hypot(x - x0, y - y0) or 1
+            # Kreska od szczytu zakrętu do cyfry: widać, do którego kawałka toru należy
+            p.setPen(QPen(lacz, 1.2, Qt.SolidLine, Qt.FlatCap))
+            p.drawLine(QPointF(x0 + (x - x0) / d * 6, y0 + (y - y0) / d * 6), QPointF(x - (x - x0) / d * 8, y - (y - y0) / d * 8))
+            if fokus:
+                pole(p, QRectF(x - 5 - 4 * len(str(nr)), y - 9, 10 + 8 * len(str(nr)), 18), ZOLTY, 5)
+            pisz(p, 12 if fokus else 11, True, EXO)
+            tekst(p, QRectF(x - 20, y - 9, 40, 18), nr, "#1a1a1f" if fokus else TXT, 2)
+        if not pkt:
+            pisz(p, 12)
+            ile = m.get("postep") or 0
+            tekst(p, QRectF(0, h - 32, w, 30), f'Drawing the map: {ile * 100:.0f}%' if ile else
+                  "This track isn't in the database. I'll draw it after one lap", SZARY, 2)
+        self.mapa_t = (p.transform(), q)
+
+    def maluj_auta(self, p, q):
+        m, zywe, t0, self.auta = self.stan.get("mapa") or {}, self.POZYCJE, p.transform(), []
+        # Ja na końcu, więc na wierzchu, a przede mną auta z ważnym znakiem
+        for c in sorted(m.get("auta") or [], key=lambda c: (c["ja"], bool(set(ikony(c)) - {"boks", "stanowisko"}))):
+            x, y = miejsce(q, zywe.gdzie(c.get("i"), c["pct"]) if zywe else c["pct"])
+            if self.nazwa == "kontrola":
+                self.auta.append((t0.mapRect(QRectF(x - 11, y - 11, 22, 22)), c.get("i")))
+            r, kol = 11 if c["ja"] else 8.5, "#ffffff" if c["ja"] else "#73737b" if c["boks"] else klasa(c["kolor"])[0]
+            p.setPen(QPen(QColor(ZOLTY if c["ja"] else TLO), 3 if c["ja"] else 1.5))
+            p.setBrush(QColor(kol))
+            p.drawEllipse(QPointF(x, y), r, r)
+            if self.u["podpis"]:
+                pisz(p, 10, True)
+                tekst(p, QRectF(x - r, y - r, 2 * r, 2 * r), c[self.u["podpis"]], napis_na(kol), 2)
+            kod = next((k for k in (ikony(c) if self.u["ikony"] else []) if self.nazwa == "mapa" or k in ("wypadek", "boks", "stanowisko")), None)
+            if kod:
+                p.setBrush(Qt.NoBrush)
+                p.setPen(QPen(QColor({"wypadek": ZOLTY, "naprawa": POMAR, "boks": SZARY, "stanowisko": SZARY}.get(kod, "#ffffff")), 2.4))
+                p.drawEllipse(QPointF(x, y), r + 2.5, r + 2.5)
+                if kod != "boks":
+                    ikona(p, kod, x + r - 3, y - r - 10, 13)
+        if self.nazwa == "kontrola":
+            self.maluj_miejsca(p, q, t0)
+
+    def maluj_miejsca(self, p, q, t0):
+        """Na mapie: gdzie i kto. Znika po chwili, a przy aucie, które stoi, dopiero gdy ruszy albo zniknie z toru."""
+        d, zywe, puls = self.stan.get("kontrola") or {}, self.POZYCJE, time.monotonic() % 1.2 / 1.2
+        lista = [e for e in d.get("lista") or [] if e["pct"] >= 0 and e["i"] is not None and e["mapa"]][:4]
+        pola = []
+        for e in reversed(lista):
+            x, y = miejsce(q, zywe.gdzie(e["i"], e["pct"]) if zywe and e["trwa"] and not d.get("za") else e["pct"])
+            kol = QColor(ZOLTY if e["waga"] < 5 else CZERW)
+            for u in (puls, (puls + .5) % 1):
+                kol.setAlphaF(.9 * (1 - u))
+                p.setPen(QPen(kol, 2.2))
+                p.setBrush(Qt.NoBrush)
+                p.drawEllipse(QPointF(x, y), 9 + 14 * u, 9 + 14 * u)
+            ikona(p, e["ikona"] or "wypadek", x - 8, y - 8)
+            pisz(p, 12, False, POLG)
+            t = f"#{e['nr']} {e['kier']}"
+            s = szer_pisma(POLG, 12, t) + 14
+            w = self.MAPA_W
+            r = QRectF(min(max(2, x - s / 2), w - s - 2), y + 14 if y < self.MAPA_H - 60 else y - 34, s, 20)
+            while any(r.intersects(o) for o in pola) and r.y() > 22:
+                r.translate(0, -22)
+            pola.append(r)
+            pole(p, r, "#e61a1a1f", 4, ZOLTY if e["id"] == d.get("wybrany") else "#85858c")
+            tekst(p, r, t, TXT, 2)
+            for o in (r, QRectF(x - 16, y - 16, 32, 32)):
+                self.auta.insert(0, (t0.mapRect(o), ("inc", e["id"])))
+
+    # --- race control -----------------------------------------------------------
+    MAPA_W, MAPA_H, RC_W = 352, 276, 36
+
+    def maluj_kontrole(self, p, w, h):
+        d = self.stan.get("kontrola") or {}
+        mw, mh, x0 = self.MAPA_W, self.MAPA_H, self.MAPA_W + 8
+        pod = self.pod(self.mysz)
+        pole(p, QRectF(0, 0, mw, mh), MGLA, 5)
+        p.save()
+        self.maluj_mape(p, mw, mh)
+        p.restore()
+        # Pod mapą to, co o wyścigu trzeba wiedzieć od razu
+        kw = mw / 4
+        for n, (podp, v) in enumerate(d.get("pola") or []):
+            r = QRectF(kw * (n % 4), mh + 6 + 44 * (n // 4), kw - (3 if n % 4 < 3 else 0), 41)
+            pole(p, r, MGLA, 4)
+            pisz(p, 10, False, POLG)
+            tekst(p, r.adjusted(5, 4, -3, -23), podp, ZOLTY)
+            v = KROPKA.sub(".", str(v))
+            px = next((k for k in (13, 12, 11, 10) if szer_pisma(POLG, k, v) <= kw - 12), 10)
+            pisz(p, px, False, POLG)
+            tekst(p, r.adjusted(5, 19, -3, -3), v, TXT)
+        lw, za = w - x0, d.get("za") or 0
+        pole(p, QRectF(x0, 0, lw, h), MGLA, 5)
+        pisz(p, 14, True, EXO)
+        tekst(p, QRectF(x0 + 10, 4, lw / 2, 22), 'EVENTS', SZARY)
+        # Na żywo albo o ile powtórka jest z tyłu; kliknięcie wraca na żywo
+        t = 'LIVE' if not za else f'LIVE  −{int(za // 60)}:{int(za % 60):02d}'
+        s = szer_pisma(POLG, 11, t) + 28
+        r = QRectF(w - s - 8, 5, s, 20)
+        pole(p, r, "#5c1a1e" if not za else "#40ffcc00" if pod == ("zywo", 0) else "#26ffcc00", 4, CZERW if not za else ZOLTY)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(CZERW if not za else ZOLTY))
+        p.drawEllipse(QPointF(r.x() + 11, r.center().y()), 3.5, 3.5)
+        pisz(p, 11, False, POLG)
+        tekst(p, r.adjusted(20, 0, -6, 0), t, TXT if not za else ZOLTY)
+        if za:
+            self.wiersze.append((p.transform().mapRect(r), ("zywo", 0)))
+        # Powrót na żywo od razu do własnego auta; nieaktywny, gdy siedzisz za kierownicą
+        t, moze = 'MY CAR LIVE', bool(self.stan.get("replay"))
+        s = szer_pisma(POLG, 11, t) + 16
+        r = QRectF(r.x() - s - 6, 5, s, 20)
+        pole(p, r, "#40ffcc00" if pod == ("moje", 0) else "#16ffffff", 4, ZOLTY if moze else "#55555d")
+        tekst(p, r, t, ZOLTY if moze else SZARY, 2)
+        if moze:
+            self.wiersze.append((p.transform().mapRect(r), ("moje", 0)))
+        lista, ile = d.get("lista") or [], (h - 32) // self.RC_W
+        self.przewin = max(0, min(self.przewin, len(lista) - ile))
+        if not lista:
+            pisz(p, 13)
+            tekst(p, QRectF(x0, 60, lw, 30), 'All clear so far', SZARY, 2)
+        for n, e in enumerate(lista[self.przewin:self.przewin + ile]):
+            y = 30 + n * self.RC_W
+            r = QRectF(x0 + 4, y, lw - 8, self.RC_W - 3)
+            wyb, cel = e["id"] == d.get("wybrany"), ("inc", e["id"])
+            if wyb or pod == cel:
+                pole(p, r, "#26ffcc00" if wyb else "#344c97ff", 4, ZOLTY if wyb else AKC2)
+            elif e["waga"] >= 5 and e["wiek"] < 30:
+                pole(p, r, "#30ff5f5f", 4)
+            elif n % 2:
+                pole(p, r, "#08ffffff", 4)
+            self.wiersze.append((p.transform().mapRect(r), cel))
+            barwa, ksz = klasa(e["kolor"])
+            if e["i"] is not None:
+                p.fillRect(QRectF(x0 + 13, y + 1, 3, self.RC_W - 5), QColor(barwa))
+                znacznik(p, x0 + 14.5, y + 16, barwa, ksz)
+            if e["ikona"]:
+                ikona(p, e["ikona"], x0 + 26, y + 8)
+            else:
+                pisz(p, 12, False, POLG)
+                tekst(p, QRectF(x0 + 22, y, 24, self.RC_W - 3), f"{e['x']}x" if e["x"] else "•", ZOLTY if e["x"] else SZARY, 2)
+            pisz(p, 13, False, POLG)
+            tekst(p, QRectF(x0 + 50, y + 1, lw - 136, 17), (f"#{e['nr']} " if e["nr"] else "") + e["kier"], ZOLTY if e["ja"] else TXT)
+            pisz(p, 11, False, POLG)
+            op = e["opis"] + (f" {e['x']}x" if e["x"] and e["ikona"] else "") + (" · " + e["gdzie"] if e["gdzie"] else "")
+            tekst(p, QRectF(x0 + 50, y + 17, lw - 60, 15), op, CZERW if e["waga"] >= 5 else SZARY)
+            pisz(p, 11, True, MONO)
+            tekst(p, QRectF(w - 92, y + 2, 78, 15), e["kiedy"], TXT, 1)
+        if len(lista) > ile:
+            u, k = (h - 40), ile / len(lista)
+            pole(p, QRectF(w - 5, 32 + u * self.przewin / len(lista), 3, max(14, u * k)), "#50ffffff", 1.5)
+
+    def wheelEvent(self, e):
+        o = e.angleDelta().y()
+        if o and not e.modifiers() & Qt.ControlModifier and self.przewijaj(o, e.position()):
+            e.accept()
+        else:
+            e.ignore()
+
+    def przewijaj(self, o, poz=None):
+        """Kółko myszy: lista zdarzeń, Relative albo ta klasa w Wynikach, nad którą jest kursor."""
+        if "kol" in self.u and self.nazwa in ("relative", "wyniki"):
+            k = "" if self.nazwa == "relative" else next((k for r, k in self.pola_kl if poz is not None and r.contains(poz)), None)
+            if k is None:
+                return False
+            self.prz[k], self.prz_t = self.prz.get(k, 0) + (1 if o < 0 else -1), time.monotonic()
+            self.grupy()  # przycina przewinięcie do końca listy
+            self.update()
+            return True
+        if self.nazwa == "kontrola":
+            self.przewin = max(0, self.przewin + (1 if o < 0 else -1))
+            self.update()
+            return True
+
+
+def daleko(a, b):
+    return max(abs(a.x() - b.x()), abs(a.y() - b.y())) > PROG
+
+
+class Legenda(QWidget):
+    """Co znaczą ikony przy nazwiskach."""
+
+    def __init__(self, kody):
+        super().__init__()
+        self.kody, self.sk = kody, 1.0
+        self.setFixedHeight(24 * len(kody))
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.scale(self.sk, self.sk)
+        for n, k in enumerate(self.kody):
+            ikona(p, k, (30 - szer_ikony(k)) / 2, 24 * n + 4)
+            pisz(p, 12)
+            tekst(p, QRectF(40, 24 * n, self.width() / self.sk - 40, 24), info.IKONY[k], SZARY)
+
+
+class Uchwyt(QWidget):
+    """Prawy dolny róg okienka: ciągnięcie zmienia rozmiar całej zawartości."""
+    B = 22
+
+    def __init__(self, okno):
+        super().__init__(okno)
+        self.okno = okno
+        self.setFixedSize(self.B, self.B)
+        self.setMouseTracking(True)
+        self.setCursor(Qt.SizeFDiagCursor)
+        self.hide()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        pole(p, QRectF(1, 1, self.B - 3, self.B - 3), AKC if self.okno.ciagnie else PANEL2, 6, AKC2)
+        p.setPen(QPen(QColor("#ffffff"), 1.6, Qt.SolidLine, Qt.RoundCap))
+        for d in (5, 9.5):
+            p.drawLine(QPointF(15.5, 15.5 - d), QPointF(15.5 - d, 15.5))
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            self.okno.zacznij(e.globalPosition())
+
+    def mouseMoveEvent(self, e):
+        if not e.buttons() & Qt.LeftButton:
+            self.okno.pusc()
+        else:
+            self.okno.ciagnij(e.globalPosition())
+
+    def mouseReleaseEvent(self, _):
+        self.okno.pusc()
+
+
+class Okienko(QWidget):
+    """Panel jako osobne okno nad grą. Przesuwa się je myszą, a rozmiar zmienia rogiem albo Ctrl i kółkiem."""
+
+    def __init__(self, nazwa, ust, zapisz, na_klik=None, po_skali=None):
+        super().__init__()
+        self.nazwa, self.ust, self.zapisz, self.po_skali = nazwa, ust, zapisz, po_skali
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.setWindowTitle('Engineer ' + NAZWY[nazwa])
+        self.setWindowFlags(Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus)
+        self.panel = Panel(nazwa, ust, True)
+        self.panel.setParent(self)
+        self.panel.na_klik = na_klik
+        self.chwyt, self.ruszyl, self.ciagnie, self.karta = None, False, None, (0, 0)
+        # przepuszcza: kliknięcia lecą do gry; staly: nie da się przesunąć ani rozciągnąć
+        self.przepuszcza, self.staly = None, False
+        self.uchwyt = Uchwyt(self)
+        self.koniec_skali = QTimer(self, singleShot=True, interval=500, timeout=self.po_kolku)
+
+    def tryb(self, przepuszcza, staly):
+        """Przełącza okno w miejscu, bez tworzenia go od nowa, więc nie mruga i nie zabiera fokusu."""
+        zm, self.przepuszcza, self.staly = (przepuszcza, staly) != (self.przepuszcza, self.staly), przepuszcza, staly
+        if zm:
+            if staly or przepuszcza:
+                self.pusc()
+                self.uchwyt.hide()
+            self.panel.chwytny = not przepuszcza
+            self.panel.kursor()
+            self.panel.update()
+        if przycisk.WIN:
+            przezroczyste(int(self.winId()), przepuszcza)
+
+    def dopasuj(self, dokladnie=False):
+        w, h = self.panel.rozmiar()
+        s = self.panel.skala()
+        self.karta = (math.ceil((w + 2 * MX) * s), math.ceil((h + 2 * MY) * s))
+        # Samo z siebie okno tylko rośnie, żeby nie mrugało; nadmiar jest przezroczysty i przepuszcza mysz.
+        # Dokładny rozmiar dostaje po rozciąganiu.
+        n = self.karta
+        if self.isVisible() and not dokladnie:
+            n = max(self.width(), n[0]), max(self.height(), n[1])
+        if (self.width(), self.height()) != n:
+            self.setFixedSize(*n)
+            self.panel.setGeometry(0, 0, *n)
+        self.uchwyt.move(self.karta[0] - Uchwyt.B, self.karta[1] - Uchwyt.B)
+
+    def ustaw(self, stan):
+        nowe = not self.panel.bez_zmian(stan)
+        if nowe:
+            self.panel.przyjmij(stan)
+        self.dopasuj()
+        self.panel.kursor()
+        if nowe:
+            self.panel.update()
+
+    def pilnuj(self):
+        """Wołane co chwilę: sprząta, gdy gra połknęła puszczenie przycisku albo wyjazd myszy z okna."""
+        if (self.chwyt is not None or self.ciagnie) and przycisk.WIN and not przycisk.mysz_trzyma():
+            self.pusc()
+        if self.uchwyt.isVisible() and not self.ciagnie and not self.underMouse():
+            self.uchwyt.hide()
+
+    # --- rozmiar -----------------------------------------------------------------
+    def zacznij(self, g):
+        self.pusc()
+        self.koniec_skali.stop()
+        o, (w, h) = self.mapToGlobal(QPointF(0, 0)), self.karta
+        self.ciagnie = (self.panel.skala(), w, h, max(1.0, (g.x() - o.x()) * w + (g.y() - o.y()) * h), o)
+        # Od razu tyle miejsca, ile może być potrzebne: podczas ciągnięcia rozmiar okna już się nie zmienia
+        k, e = SKALA_DO / 100 / self.panel.skala(), self.screen().geometry()
+        n = max(self.width(), min(math.ceil(w * k), e.width())), max(self.height(), min(math.ceil(h * k), e.height()))
+        self.setFixedSize(*n)
+        self.panel.setGeometry(0, 0, *n)
+        self.uchwyt.update()
+
+    def ciagnij(self, g):
+        if self.ciagnie:
+            s, w, h, d, o = self.ciagnie  # rzut myszy na przekątną, więc proporcje się nie zmieniają
+            self.nowa_skala(s * ((g.x() - o.x()) * w + (g.y() - o.y()) * h) / d)
+
+    def nowa_skala(self, s):
+        self.panel.skala_t = max(SKALA_OD / 100, min(SKALA_DO / 100, s))
+        self.ust["panele"][self.nazwa][kl_ukl("skala")] = round(self.panel.skala_t * 100)
+        self.dopasuj()
+        self.panel.update()
+        if self.po_skali:
+            self.po_skali(self.nazwa)
+
+    def po_kolku(self):
+        self.panel.skala_t = None
+        self.dopasuj(True)
+        self.panel.update()
+        self.zapisz()
+
+    def wheelEvent(self, e):
+        if e.modifiers() & Qt.ControlModifier and not self.staly and not self.ciagnie and e.angleDelta().y():
+            self.nowa_skala(self.panel.skala() + .05 * e.angleDelta().y() / 120)
+            self.koniec_skali.start()
+        elif e.angleDelta().y():
+            self.panel.przewijaj(e.angleDelta().y())
+        e.accept()
+
+    def enterEvent(self, _):
+        if not self.staly:
+            self.uchwyt.show()
+            self.uchwyt.raise_()
+
+    def leaveEvent(self, _):
+        if not self.ciagnie:
+            self.uchwyt.hide()
+
+    # --- przesuwanie ----------------------------------------------------------------
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton and not self.staly:
+            self.chwyt, self.ruszyl = (e.globalPosition(), self.pos()), False
+
+    def mouseMoveEvent(self, e):
+        if not e.buttons() & Qt.LeftButton:  # puszczenie przycisku przepadło
+            self.pusc()
+        elif self.chwyt is not None:
+            self.ruszyl = self.ruszyl or daleko(e.globalPosition(), self.chwyt[0])
+            if self.ruszyl:
+                self.move(self.chwyt[1] + (e.globalPosition() - self.chwyt[0]).toPoint())
+
+    def mouseReleaseEvent(self, _):
+        self.pusc()
+
+    def pusc(self):
+        """Koniec przesuwania albo rozciągania. Miejsce zapisujemy tylko wtedy, gdy zmienił je użytkownik."""
+        if self.ciagnie:
+            self.ciagnie = None
+            self.po_kolku()
+            self.uchwyt.setVisible(self.underMouse() and not self.staly)
+            self.uchwyt.update()
+        if self.chwyt is not None:
+            self.chwyt = None
+            if self.ruszyl:
+                self.ust["panele"][self.nazwa][kl_ukl("poz")] = [self.x(), self.y()]
+                self.zapisz()
+
+
+def ikona_auta(p, x, y, kolor):
+    """Auto od przodu w polu 14 na 10, linią."""
+    p.setPen(QPen(QColor(kolor), 1.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    p.setBrush(Qt.NoBrush)
+    s = QPainterPath(QPointF(x + 1, y + 3.5))
+    for a, b in ((1, 0), (3, -1), (4.6, -4), (9.4, -4), (11, -1), (13, 0), (13, 3.5), (11, 3.5), (10.2, 2.2), (3.8, 2.2), (3, 3.5), (1, 3.5)):
+        s.lineTo(x + a, y + b)
+    p.drawPath(s)
+    p.drawLine(QPointF(x + 3.2, y - 1), QPointF(x + 10.8, y - 1))
+
+
+def ikona_opony(p, c, mokra):
+    """Jak w iRacing: czarne kółko z literą. D w białej obwódce to opona sucha, W w niebieskiej mokra."""
+    p.setPen(QPen(QColor("#0a62e0" if mokra else "#ffffff"), 1.9))
+    p.setBrush(QColor("#111119"))
+    p.drawEllipse(c, 8.7, 8.7)
+    pisz(p, 11.5, True)
+    tekst(p, QRectF(c.x() - 10, c.y() - 10, 20, 20), "W" if mokra else "D", "#ffffff", 2)
+
+
+def pogodynka(p, kod, x, y, s):
+    """Znaki pogody w polu s na s."""
+    p.save()
+    p.translate(x, y)
+    p.scale(s / 28, s / 28)
+    p.setPen(Qt.NoPen)
+
+    def slonce(cx, cy, r):
+        p.setPen(QPen(QColor("#d9a800"), r * .34, Qt.SolidLine, Qt.RoundCap))
+        for i in range(8):
+            a = math.pi * i / 4
+            p.drawLine(QPointF(cx + math.cos(a) * r * 1.5, cy + math.sin(a) * r * 1.5), QPointF(cx + math.cos(a) * r * 1.95, cy + math.sin(a) * r * 1.95))
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#d9a800"))
+        p.drawEllipse(QPointF(cx, cy), r, r)
+
+    def chmura(cx, cy, r, kol):
+        s = QPainterPath()
+        s.setFillRule(Qt.WindingFill)
+        s.addRoundedRect(QRectF(cx - r * 1.5, cy, r * 3, r), r * .5, r * .5)
+        s.addEllipse(QPointF(cx - r * .55, cy - r * .02), r * .72, r * .72)
+        s.addEllipse(QPointF(cx + r * .4, cy - r * .18), r * .92, r * .92)
+        p.fillPath(s, QColor(kol))
+
+    def krople(kol, pkt, dl, gr):
+        p.setPen(QPen(QColor(kol), gr, Qt.SolidLine, Qt.RoundCap))
+        for a, b in pkt:
+            p.drawLine(QPointF(a, b), QPointF(a - dl * .35, b + dl))
+
+    def kropla(cx, cy, r, kol):
+        s = QPainterPath(QPointF(cx, cy - r * 1.7))
+        s.cubicTo(cx + r * .5, cy - r * .9, cx + r, cy - r * .4, cx + r, cy)
+        s.arcTo(QRectF(cx - r, cy - r, 2 * r, 2 * r), 0, -180)
+        s.cubicTo(cx - r, cy - r * .4, cx - r * .5, cy - r * .9, cx, cy - r * 1.7)
+        p.fillPath(s, QColor(kol))
+    if kod == "slonce":
+        slonce(14, 13, 6.2)
+    elif kod == "slonce_ch":
+        slonce(12.5, 12, 5.6)
+        chmura(19, 20, 4.2, "#85858d")
+    elif kod == "chmura_sl":
+        slonce(8, 9, 3.4)
+        chmura(16, 15, 6.2, "#85858d")
+    elif kod == "chmura":
+        chmura(14, 13, 7.4, "#85858d")
+    elif kod == "deszcz":
+        chmura(14, 10.5, 7, "#85858d")
+        krople("#19b5c4", ((13, 21), (18, 21)), 4, 1.8)
+    elif kod == "mzawka":
+        chmura(14, 10, 8.4, TXT)
+        krople(TXT, ((8, 21.5), (14.5, 21.5), (21, 21.5)), 4, 2.8)
+    elif kod == "kropla":
+        kropla(14, 17, 9, TXT)
+        p.setPen(QPen(QColor("#2a2a31"), 2.6, Qt.SolidLine, Qt.RoundCap))
+        p.drawLine(QPointF(9.5, 18), QPointF(18.5, 18))
+    elif kod == "krople":
+        kropla(8, 11, 5, ZOLTY)
+        kropla(18.5, 18.5, 7.5, ZOLTY)
+    elif kod == "termometr":
+        p.setBrush(QColor(ZOLTY))
+        p.drawRoundedRect(QRectF(9.5, 1, 9, 20), 4.5, 4.5)
+        p.drawEllipse(QPointF(14, 21), 6.5, 6.5)
+        p.setPen(QPen(QColor("#2e2e35"), 2.6, Qt.SolidLine, Qt.RoundCap))
+        p.drawLine(QPointF(14, 7), QPointF(14, 21))
+    elif kod == "pompa":
+        p.setPen(QPen(QColor(SZARY), 2.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(QRectF(4, 3, 13, 22), 2.5, 2.5)
+        p.drawRect(QRectF(7.5, 6.5, 6, 5))
+        p.drawPolyline([QPointF(17, 14), QPointF(20, 14), QPointF(20, 21), QPointF(23.5, 21), QPointF(23.5, 10), QPointF(20, 6)])
+    elif kod == "droga":
+        p.setBrush(QColor(ZOLTY))
+        p.drawPolygon([QPointF(6.5, 2), QPointF(21.5, 2), QPointF(26.5, 26), QPointF(1.5, 26)])
+        p.setPen(QPen(QColor("#2e2e35"), 3.2, Qt.SolidLine, Qt.FlatCap))
+        for a, b in ((2, 8), (12, 18), (22, 26)):
+            p.drawLine(QPointF(14, a), QPointF(14, b))
+    p.restore()
+
+
+def strzalka(p, x, y, skad):
+    """Dokąd wieje wiatr; skad to kierunek, z którego przychodzi, w radianach od północy."""
+    p.save()
+    p.translate(x, y)
+    p.rotate(math.degrees(skad) + 180)
+    p.setPen(QPen(QColor(TXT), 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    p.drawLine(QPointF(0, 6), QPointF(0, -6))
+    p.drawLine(QPointF(0, -6), QPointF(-4, -1.5))
+    p.drawLine(QPointF(0, -6), QPointF(4, -1.5))
+    p.restore()
+
+
+def przezroczyste(hwnd, tak):
+    """Windows: czy mysz przelatuje przez okno. Zmienia jeden bit stylu działającego okna."""
+    import ctypes
+    from ctypes import wintypes
+    u = ctypes.windll.user32
+    wez, daj = getattr(u, "GetWindowLongPtrW", u.GetWindowLongW), getattr(u, "SetWindowLongPtrW", u.SetWindowLongW)
+    wez.argtypes, wez.restype = (wintypes.HWND, ctypes.c_int), ctypes.c_ssize_t
+    daj.argtypes, daj.restype = (wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t), ctypes.c_ssize_t
+    s = wez(hwnd, -20)
+    n = s | 0x20 | 0x80000 if tak else s & ~0x20  # WS_EX_TRANSPARENT, WS_EX_LAYERED
+    if n != s:
+        daj(hwnd, -20, n)
+
+
+def przyklad():
+    """Wymyślony wyścig do ustawiania okienek poza sesją."""
+    L = (("A 4,12", "#0153db"), ("B 2,87", "#00c702"), ("A 3,45", "#0153db"), ("C 3,90", "#feec04"), ("D 2,55", "#fc8a27"), ("P 4,40", "#1a1a1a"))
+    w = []
+    for n, (nr, naz, ik) in enumerate((("11", 'Walker', []), ("25", "Rossi", ["boks"]), ("18", "Svensson", []), ("4", 'Miller', []), ("32", "Becker", ["zwin"]),
+                                       ("39", "Martin", []), ("7", "Silva", ["wypadek"]), ("61", "Weber", ["naprawa"]), ("88", "Dubois", []), ("93", "Jensen", []))):
+        ja = n == 3
+        w.append({"i": n, "ja": ja, "poz": str(n + 1), "nr": nr, "kier": naz, "pelne": 'John ' + naz, "lic": L[n % 6][0], "lic_kolor": L[n % 6][1],
+                  "ir": f"{2.9 - n * .15:.1f}k", "ir_p": str(2913 - 151 * n), "zm": f"{40 - 11 * n:+d}", "gap": "leader" if not n else f"{n * 4.3:.1f}",
+                  "int": "" if not n else "4,3", "luka": "" if ja else f"{(3 - n) * 4.3:+.1f}", "luka_trend": (n % 3) - 1, "okr_roznica": 0,
+                  "ost": f"1:30,{204 + 37 * n}", "naj": f"1:29,{401 + 41 * n}", "naj_kolor": "fiolet" if not n else "", "ost_kolor": "zielony" if ja else "",
+                  "okr": "15", "stint": str(4 + n), "opona": "sucha", "zjazd": "you" if ja else f"~{3 + n}", "t_aleja": "31,4", "t_boks": "12,1",
+                  "klasa_kolor": "#33ceff", "kolor": "#33ceff", "boks": "boks" in ik, "avg5": f"1:30,{388 + 31 * n}", "kraj": ("Poland", "Italy", "Sweden", "Poland", "Germany", "United States", "Brazil", "Austria", "France", "Denmark")[n], "ikony": ik, "kamera": False, "pct": (.5 - .045 * n) % 1,
+                  "radio": naz == "Martin"})
+    tor = [((1 + .35 * math.sin(3 * t)) * 1.6 * math.cos(t), (1 + .25 * math.cos(2 * t)) * math.sin(t)) for t in (2 * math.pi * i / 180 for i in range(180))]
+    return {"relative": w[:8], "wyniki": [{"nazwa": "GT3", "kolor": "#33ceff", "sof": 2410, "moja": True, "wiersze": w}], "replay": False, "ratingi": True, "flaga": "zielona",
+            "mapa": {"pkt": tor, "postep": 1, "sektory": [.33, .66], "auta": [w[i] for i in (0, 1, 2, 4, 5, 6, 7, 8, 9, 3)],
+                     "zakrety": [(.08, "1", False), (.25, "2", False), (.42, "3", True), (.6, "4", False), (.8, "5", False)]},
+            "szkody": {"kod": "opcja", "nad": "gt", "strefy": {"pp": 2, "prawy": 1, "przod": 1}, "ob": None, "op": None, "szac": [42, 75, 4], "silnik": [], "wyciek": [], "krzywo": 3.2, "fast": 1, "ile": 2},
+            "spotuje": False, "kontrola": {"wybrany": None, "za": 0, "pola": [('Class leader', 'Walker'), ('Our car', "P4  #4"), ('Ahead of us', "Svensson  4.3"), ('Behind us', "Becker  4.3"),
+                ('Fastest lap', "1:29,401"), ('Our last lap', "1:30,315"), ('Fuel for', '13.9 laps'), ('On track / in pits', "9 / 1")],
+                "lista": [{"id": 9 - n, "i": i, "typ": ty, "t": 900, "kon": 900, "ses": 0, "pct": (.5 - .045 * i) % 1 if i is not None else -1, "x": x, "okr": 12, "gdzie": gd, "kiedy": ki, "wiek": wi,
+                           "opis": op, "ikona": ik, "waga": wa, "nr": w[i]["nr"] if i is not None else "", "kier": w[i]["kier"] if i is not None else 'Full course', "kolor": "#33ceff", "poz": "7", "ja": i == 3, "trwa": i == 6, "mapa": i == 6}
+                          for n, (i, ty, x, gd, ki, wi, op, ik, wa) in enumerate((
+                              (6, "kontakt", 4, 'Turn 1', "0:52:18", 12, 'Contact with #39 Martin', "kontakt", 5), (None, "zolta", 0, "", "0:52:17", 13, 'Yellow flag', "wypadek", 5),
+                              (7, "naprawa", 0, 'Turn 5', "0:48:02", 268, 'Meatball, must pit for repairs', "naprawa", 4), (4, "zwin", 1, 'Turn 3', "0:41:40", 650, "Slowdown", "zwin", 2),
+                              (3, "poza", 1, 'Turn 2', "0:37:09", 921, 'Off track', "", 1)))]},
+            "paliwo_g": {"paliwo": 37.7, "bak": 100, "ile": 22.6, "okr": 15, "razem": 37, "czas": "0:37:41", "postoje": 1, "ost": 2.74, "starczy": 13.91, "dolej": 27.5, "wiecej": 30.0, "krok": .5, "rezerwa": .9, "razem_od": 36, "form": None, "stinty": [28], "pity": [], "gdzie": 14.4,
+                         "zjazd": 28, "zasieg": [[29, 1, 2.59], [30, 2, 2.42], [31, 3, 2.27]], "prognoza": 2.69,
+                         "wiersze": [['Last', 2.74, 13.76, 27.0, -24.2], ['Average', 2.71, 13.91, 26.5, -23.6], ['Max', 2.82, 13.37, 29.0, -26.1]]},
+            "strategia": [('Average fuel use', "2,71 L"), ('Fuel lasts', '13.9 laps'), ('Short to the finish', "24 L"), ('Stops', "1"), ('Pit no later than', 'in 12 laps')],
+            "pogoda": [('Track', "27°"), ('Air', "19°"), ('Rain', 'none'), ('Wind', "NW 14 km/h")], "pit": None, "opony_pit": 15, "tankowanie": 38.0, "paliwo": 37.7,
+            "pit_plan": {"cis": [152, 152, 152, 152], "zrywka": True, "naprawa": False, "naprawy": 1},
+            "pogoda_g": {"pow": "19 °C", "tor": "27 °C", "guma": 'moderate', "stan": 'Dry', "hist": [
+                {"t": f"13:{n * 10:02d}" if n < 6 else f"14:{n * 10 - 60:02d}", "niebo": (1, 1, 2, 3, 3, 2, 1, 0)[n], "temp": 18 + n // 3, "deszcz": (0, 0, 0, .22, .1, 0, 0, 0)[n],
+                 "wilg": .62 - .01 * n, "wiatr": 12 + n, "skad": 5.3} for n in range(8)]},
+            "opony_g": {"okr": 7, "kola": [{"temp": t, "zuz": z, "cis": c} for t, z, c in (((83, 88, 90), (.98, .97, .97), 175), ((83, 80, 70), (.98, .98, .99), 170),
+                                           ((87, 91, 92), (.98, .98, .98), 175), ((87, 85, 76), (.98, .98, .99), 172))]},
+            "trener": {"wl": True, "stan": "", "fokus": 3, "ost": 90.31, "naj": 89.52, "idealny": 89.1, "wiersze": [
+                {"k": 3, "nr": "3", "nazwa": 'Turn 3', "kier": "lewy", "strata": .31, "rada": 'brake 10 m later'},
+                {"k": 1, "nr": "1", "nazwa": 'Turn 1', "kier": "prawy", "strata": .18, "rada": 'throttle 15 m earlier'},
+                {"k": 5, "nr": "5", "nazwa": 'Turn 5', "kier": "lewy", "strata": .09, "rada": '+6 km/h mid-corner'}]},
+            "info": {k: {"v": v} for k, v in {"sesja": 'Race', "okr_z": "L 15/37.40", "czas_z": "37:41/1h", "st_t": "12:08", "zostalo": "0:37:41", "irl": "20:47", "gra": "14:05", "tor_t": "27°", "pow_t": "19°", "stan_toru": 'dry',
+                     "mokra": 'Dry', "deszcz": "0%", "wilg": "55%", "wiatr": "NW 14", "niebo": 'Clear', "guma": 'moderate', "tor": 'Sample track', "okr": "15", "poz": "4",
+                     "sof": "2,4k", "auta": "10", "inc": "4/17", "flaga": 'Green', "paliwo": "13,9", "ost": "1:30,315", "naj": "1:29,524", "delta": "-0,18", "stint": "7",
+                     "pit_limit": "60"}.items()}}

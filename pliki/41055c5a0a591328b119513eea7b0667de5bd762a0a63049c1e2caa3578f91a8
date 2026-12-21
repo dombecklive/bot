@@ -1,0 +1,233 @@
+"""Okienko Paliwo w wyglądzie Kompakt. Każdą część można włączyć, wyłączyć i przestawić (spis w opcje.OPCJE).
+
+Tu jest sama treść od (0, 0); belkę górną, dolną i zaokrąglone rogi dodaje motyw.py. Rozmiar zależy tylko od ustawień,
+więc okienko nie skacze podczas jazdy. Gdy brakuje danych, w ich miejscu jest „–”."""
+
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QColor, QPainterPath, QPen
+
+import motyw as M
+import opcje
+import panele as P
+
+BRAK = "–"
+PUSTE_H = 24  # wysokość okienka, w którym wszystko wyłączono: jest za co złapać
+TOR_TLO = "#141418"  # ciemne pola: pasek baku i karty TARGET
+
+
+def ust(panel, klucz):
+    """Ustawienie okienka; gdy go nie ma, wartość domyślna."""
+    v = panel.u.get(klucz)
+    return opcje.domyslne(panel.nazwa)[klucz] if v is None else v
+
+
+def lista(panel, klucz, znane):
+    return [k for k in ust(panel, klucz) if k in znane]
+
+
+def liczba(v, m=2):
+    return f"{v:.{m}f}".replace("-", "−") if isinstance(v, (int, float)) else BRAK
+
+
+def pusta_h(panel):
+    """Z samych belek też może być okienko, wtedy treść nie zajmuje miejsca."""
+    return 0 if ust(panel, "k_gora") or ust(panel, "k_stopka") else PUSTE_H
+
+
+def rozmiar(panel):
+    W, H = uklad_paliwa(panel)[:2]
+    return W, H or pusta_h(panel)
+
+
+def maluj(panel, p):
+    W, H = rozmiar(panel)
+    if H <= 0:
+        return
+    M.prost(p, QRectF(0, 0, W, H), M.CZARNE)
+    u = uklad_paliwa(panel)
+    if not u[1]:
+        M.txt(p, QRectF(10, 0, W - 20, H), "FUEL", M.OPIS, 0, 11, False)
+        return
+    maluj_paliwo(panel, p, u)
+
+
+# --- Paliwo -------------------------------------------------------------------------------
+PAL_MIN, PAL_MAKS, POD_W = 300, 522, 66  # najwęższe i najszersze okienko, szerokość podpisów wierszy
+# pole nad tabelą -> (podpis, jednostka, szerokość miejsca)
+POLA = {"fuel": ("FUEL", "L", 120), "race": ("RACE", "laps", 132), "czas": ("TIME", "", 104), "dolej": ("REFUEL", "L", 122),
+        "zjazd": ("PIT LAP", "", 100), "postoje": ("STOPS", "", 84), "meta": ("FINISH", "L", 130), "zapas": ("RESERVE", "L", 122)}
+WIERSZE = {"sr": ("AVG 5L", 'Average'), "ost": ("LAST", 'Last'), "maks": ("MAX", 'Max')}
+KOLUMNY = {"avg": ("AVG", 76), "laps": ("LAPS", 76), "empty": ("EMPTY", 76), "stint": ("STINT", 72), "refuel": ("REFUEL", 74), "pitw": ("PIT W.", 66)}
+
+
+def uklad_paliwa(panel):
+    """(szerokość, wysokość, pola, tabela, y paska, y TARGET). Części wyłączonych nie ma, a reszta podchodzi do góry."""
+    pola, wier, kol = lista(panel, "k_pola", POLA), lista(panel, "k_wiersze", WIERSZE), lista(panel, "k_kolumny", KOLUMNY)
+    if not wier or not kol:
+        wier = kol = []
+    W = POD_W + 16 + sum(KOLUMNY[k][1] for k in kol) if kol else min(PAL_MAKS, 16 + sum(POLA[k][2] for k in pola))
+    W = max(PAL_MIN, W)
+    y, w_pola, x = 2, [], 10
+    for k in pola:
+        if x > 10 and x + POLA[k][2] > W - 4:  # nie mieści się, więc następny rząd
+            x, y = 10, y + 18
+        w_pola.append((k, x, y))
+        x += POLA[k][2]
+    y += 18 if pola else 0
+    tab = None
+    if kol:
+        dod, x, xs = (W - 16 - POD_W - sum(KOLUMNY[k][1] for k in kol)) / len(kol), POD_W, []
+        for k in kol:
+            xs.append((k, x + (KOLUMNY[k][1] + dod) / 2))
+            x += KOLUMNY[k][1] + dod
+        tab = (y, xs, [(k, y + 16 + n * 19) for n, k in enumerate(wier)])
+        y += 16 + 19 * len(wier)
+    y_pas = y_cel = None
+    kon = y + 4
+    if ust(panel, "k_pasek"):
+        y_pas = y + 4
+        y, kon = y_pas + 16, y_pas + 22
+    if ust(panel, "k_cel"):
+        y_cel = y + (12 if y > 2 else 2)
+        kon = y_cel + (96 if ust(panel, "k_suwak") else 76)
+    return W, kon if w_pola or tab or y_pas is not None or y_cel is not None else 0, w_pola, tab, y_pas, y_cel
+
+
+def wart_pola(k, d):
+    """(wartość, kolor) pola nad tabelą."""
+    if k == "fuel":
+        return liczba(d.get("paliwo")), M.BIALY
+    if k == "race":
+        return liczba(d.get("razem")), M.BIALY
+    if k == "czas":
+        return str(d.get("czas") or BRAK).replace('laps', "laps").replace('unlimited', "no limit"), M.BIALY
+    if k == "dolej":
+        return liczba(d.get("dolej")), M.BIALY
+    if k == "postoje":
+        return liczba(d.get("postoje"), 0), M.BIALY
+    if k == "zapas":  # bez średniego zużycia zapas wychodzi zero, a to nieprawda
+        return liczba(d.get("rezerwa") if d.get("starczy") is not None else None), M.BIALY
+    if k == "zjazd":
+        zj, okr = d.get("zjazd"), d.get("okr") or 0
+        if zj is None:  # „none” tylko wtedy, gdy wiadomo, że paliwa starczy do mety
+            return "none" if d.get("starczy") is not None and d.get("ile") is not None else BRAK, M.BIALY
+        return "now" if not zj or zj < okr else str(zj), P.CZERW if zj <= okr else M.BIALY
+    x = wiersz(d, "sr")[4]
+    return liczba(x), M.BIALY if x is None else P.CZERW if x < 0 else P.ZIEL
+
+
+def wiersz(d, k):
+    """[nazwa, litry na okrążenie, na ile okrążeń starczy, ile dolać, ile zostanie na mecie]."""
+    x = next((list(x) for x in d.get("wiersze") or [] if x and x[0] == WIERSZE[k][1]), [])
+    return x + [None] * (5 - len(x))
+
+
+def maluj_paliwo(panel, p, u):
+    s = panel.stan or {}
+    d = s.get("paliwo_g") or {}
+    if s.get("spotuje") and not s.get("kolega"):  # gra pokazuje paliwo tylko kierowcy, więc zera byłyby kłamstwem
+        d = {}
+    W, H, pola, tab, y_pas, y_cel = u
+    for k, x, y in pola:
+        podp, jedn, sz = POLA[k]
+        v, kol = wart_pola(k, d)
+        a = M.szer(podp, 11, False) + 8
+        b = M.szer(jedn, 10, False) + 5 if jedn and v != BRAK else 0
+        M.txt(p, QRectF(x, y + 1, a, 16), podp, M.OPIS, 0, 11, False)
+        w = min(M.szer(v, 13) + 1, sz - a - b - 6)
+        M.txt(p, QRectF(x + a, y, w, 18), v, kol, 0, 13)
+        if b:
+            M.txt(p, QRectF(x + a + w + 4, y + 2, b, 16), jedn, M.OPIS, 0, 10, False)
+    if tab:
+        tabela(p, d, *tab)
+    ok, f = d.get("okr_t"), netto(d)
+    sp = d.get("prognoza") or wiersz(d, "sr")[1]
+    if y_pas is not None:
+        pasek(p, QRectF(6, y_pas, W - 12, 16), d, M.czas_mm(f / sp * ok) if sp and ok and f is not None else BRAK)
+    if y_cel is not None:
+        cel(p, W, y_cel, d.get("zasieg") or [], sp, ust(panel, "k_suwak"))
+
+
+def netto(d):
+    """Paliwo na jazdę: przed startem bez tego, co spali okrążenie formujące."""
+    f = d.get("paliwo")
+    return None if f is None else max(0.0, f - ((d.get("form") or [0, 0])[1] or 0))
+
+
+def tabela(p, d, y0, kolumny, wiersze):
+    for k, x in kolumny:
+        M.txt(p, QRectF(x - 33, y0, 66, 16), KOLUMNY[k][0], M.OPIS, 2, 11, False)
+    ok, bak, f, ile = d.get("okr_t"), d.get("bak"), d.get("paliwo"), d.get("ile")
+    for w, y in wiersze:
+        M.txt(p, QRectF(6, y, 60, 18), WIERSZE[w][0], M.OPIS, 0, 11.5, False)
+        zuz, dolej = wiersz(d, w)[1], wiersz(d, w)[3]
+        okr = netto(d) / zuz if zuz and f is not None else None
+        for k, x in kolumny:
+            if k == "refuel" and dolej is not None:
+                # Zielona, gdy tyle paliwa zmieści się w baku; czerwona, gdy trzeba będzie stanąć jeszcze raz
+                zmiesci = not bak or f is None or dolej <= bak - f + .05
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor("#10cc67" if zmiesci else "#e0141e"))
+                r = QRectF(x - 32, y + 2, 64, 15)
+                p.drawRoundedRect(r, 4, 4)
+                M.txt(p, r, liczba(dolej), "#053d1f" if zmiesci else "#ffffff", 2, 12)
+            elif k == "pitw" and zuz and bak and ile is not None:
+                # Zielony, gdy po zjeździe teraz pełny bak wystarczy do mety przy tym spalaniu, inaczej szary
+                M.dystrybutor(p, x - 13, y + 1, "#22c55e" if ile * zuz + (d.get("rezerwa") or 0) <= bak else "#8a8a92")
+            else:
+                v = {"avg": lambda: liczba(zuz or None), "laps": lambda: liczba(okr), "empty": lambda: M.czas_mm(okr * ok) if okr is not None and ok else BRAK,
+                     "stint": lambda: liczba(bak / zuz) if bak and zuz else BRAK}.get(k, lambda: BRAK)()
+                M.txt(p, QRectF(x - 34, y, 68, 18), v, M.BIALY, 2, 13)
+
+
+def pasek(p, r, d, czas):
+    """Pasek baku: ile zostało i na jak długo. Napisy są ciemne na pomarańczowym, a jasne poza nim."""
+    bak = d.get("bak")
+    u = max(0.0, min(1.0, (d.get("paliwo") or 0) / bak)) if bak else 0
+    p.setPen(Qt.NoPen)
+    p.setBrush(M.kolor_tla(TOR_TLO))
+    p.drawRoundedRect(r, 3, 3)
+    pelny = QRectF(r.x(), r.y(), r.width() * u, r.height())
+    if u > 0:
+        s, c = QPainterPath(), QPainterPath()
+        s.addRoundedRect(r, 3, 3)
+        c.addRect(pelny)
+        p.setBrush(QColor("#f4a806"))
+        p.drawPath(s.intersected(c))
+    for pole, kol in ((pelny, "#3a2800"), (QRectF(pelny.right(), r.y(), r.right() - pelny.right(), r.height()), M.BIALY)):
+        if pole.width() > 0:
+            p.save()
+            p.setClipRect(pole, Qt.IntersectClip)
+            M.txt(p, QRectF(r.x() + 8, r.y(), 80, r.height()), "EMPTY", kol, 0, 11.5)
+            M.txt(p, QRectF(r.right() - 102, r.y(), 94, r.height()), czas, kol, 1, 12.5)
+            p.restore()
+
+
+def cel(p, W, y, cele, sp, suwak):
+    """TARGET: ile spalać, żeby przejechać tyle okrążeń, i ile spalasz teraz."""
+    M.txt(p, QRectF(10, y, 100, 16), "TARGET", M.BIALY, 0, 11.5)
+    t, x = liczba(sp or None), W - 8 - M.szer("L/lap", 10.5, False)
+    M.txt(p, QRectF(x, y + 1, 60, 16), "L/lap", M.OPIS, 0, 10.5, False)
+    x -= M.szer(t, 12.5) + 5
+    M.txt(p, QRectF(x, y, 60, 16), t, M.BIALY, 0, 12.5)
+    M.txt(p, QRectF(x - 45, y + .5, 40, 16), "Now", M.OPIS, 1, 11, False)
+    bw = (W - 16) / 3
+    for n in range(3):
+        r = QRectF(6 + n * (bw + 2), y + 18, bw, 52)
+        wyroz = n == (0 if len(cele) == 1 else 1)
+        p.setPen(QPen(QColor("#33475b" if wyroz else "#4cffffff"), 1))
+        p.setBrush(QColor("#33475b") if wyroz else M.kolor_tla(TOR_TLO))
+        p.drawRoundedRect(r.adjusted(.5, .5, -.5, -.5), 4, 4)
+        okr, l = (f"{cele[n][0]} laps", liczba(cele[n][2])) if n < len(cele) else ("", BRAK)
+        M.txt(p, QRectF(r.x(), r.y() + 3, bw, 16), okr, M.OPIS, 2, 11, False)
+        M.txt(p, QRectF(r.x(), r.y() + 19, bw, 30), l, M.BIALY, 2, 21)
+    if not suwak:
+        return
+    r = QRectF(W * .23, y + 78, W * .54, 5)
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor("#4a4b50"))
+    p.drawRoundedRect(r, 2.5, 2.5)
+    if cele and sp:
+        u = max(0.0, min(1.0, (cele[0][2] - sp) / max(.01, cele[0][2] - cele[-1][2]))) if len(cele) > 1 else 0
+        p.setBrush(QColor("#3d8bff"))
+        p.drawRoundedRect(QRectF(r.x(), r.y(), r.width() * max(.08, u), 5), 2.5, 2.5)
