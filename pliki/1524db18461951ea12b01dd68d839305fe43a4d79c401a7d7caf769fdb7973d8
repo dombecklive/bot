@@ -1,0 +1,425 @@
+"""Dojazd i postój w boksie, kary i spotter. Wszystko z telemetrii, bez zgadywania:
+gdy gra czegoś nie podaje, program mówi, że to wniosek."""
+import re
+
+import info
+from trener import odm
+
+BIT = {'LF': 1, 'RF': 2, 'LR': 4, 'RR': 8}
+LICZ = {1: 'One.', 2: 'Two.', 3: 'Three.', 4: 'Four.', 5: 'Five.', 6: 'Six.', 7: 'Seven.', 8: 'Eight.',
+        9: 'Nine.', 10: 'Ten.'}
+USTAW = {100: ('Too far left, move right.', 'Move right'), 101: ('Too far right, move left.', 'Move left'),
+         102: ('Too far forward, back up.', 'Back up'), 103: ('Too far back, pull forward.', 'Pull forward'),
+         104: ('Bad angle, straighten the car.', 'Straighten up'), 105: ("We can't fix that damage.", "Can't be repaired")}
+CZARNA, ZWIN, NAPRAWA, DSQ = 0x010000, 0x080000, 0x100000, 0x020000
+
+
+def predkosc(t):
+    """'60.00 kph' albo '45 mph' na m/s."""
+    m = re.match(r"\s*([\d.]+)\s*(mph)?", str(t or ""))
+    return float(m[1]) / (2.23694 if m[2] else 3.6) if m else 0.0
+
+
+def okr(n):
+    return {1: 'one lap', 2: 'two laps', 3: 'three laps'}.get(n, f'{n} laps')
+
+
+class Boks:
+    def __init__(self, s):
+        self.s = s
+        self.zeruj()
+
+    def zeruj(self):
+        self.faza, self.licz, self.stoj, self.odl = None, None, False, None
+        self.start = self.zam = self.pal0 = self.cel = None
+        self.gotowe, self.ust_t, self.ust_kod, self.koniec_t, self.trwal = set(), -9, 0, None, False
+        self.napr, self.napr_pow, self.opcja_pow, self.st_v, self.szybko_t = 0, False, False, None, -9
+        self.byl_jazda = False
+
+    def u(self, k):
+        return self.s.ust.get(k, info.DOM[k])
+
+    def limit(self):
+        return predkosc((self.s.g("WeekendInfo") or {}).get("TrackPitSpeedLimit"))
+
+    def odleglosc(self):
+        """Metry do stanowiska; ujemne, gdy już je minąłem."""
+        s = self.s
+        p, pct, dl = (s.g("DriverInfo") or {}).get("DriverPitTrkPct"), s.g("LapDistPct", -1), s.dlugosc_toru()
+        if not isinstance(p, (int, float)) or not 0 < p < 1 or pct < 0 or not dl:
+            return None
+        return ((p - pct + .5) % 1 - .5) * dl
+
+    def krok(self, teraz):
+        s = self.s
+        v, aleja = s.g("Speed", 0.0), bool(s.g("OnPitRoad"))
+        stan = bool(s.g("PlayerCarInPitStall")) or (s.g("CarIdxTrackSurface") or {s.ja: 3})[s.ja] == 1
+        if not s.g("IsOnTrack") or not (aleja or stan):
+            if self.faza:
+                self.zeruj()
+            return
+        self.odl = self.odleglosc()
+        if stan and (v < 1.5 or self.start is not None):
+            self.postoj(teraz, v)
+            return
+        if self.faza in ("stoi", "gotowe"):  # odjazd
+            self.zeruj()
+            self.faza = "odjazd"
+            return
+        lim = self.limit()
+        if aleja and lim and v > lim + .6 and self.u("kary") and teraz - self.szybko_t > 3:
+            self.szybko_t = teraz
+            s.mow('Too fast, slow down!', True, waga=1)
+        if self.faza == "odjazd" or self.odl is None or self.odl < -15:
+            return
+        k = s.kary.kara
+        if k and k.get("przejazd") and not s.g("PitSvFlags", 0) & 0x7F and s.g("PitRepairLeft", 0) <= 0:
+            return  # kara przejazdu przez aleję: tu się nie staje
+        self.faza = "dojazd"
+        if not self.u("pit_licz"):
+            return
+        # Przy prędkości z limitu kolejne liczby padają mniej więcej co sekundę
+        krok = max(8.0, .95 * lim) if lim else 15.0
+        d = self.odl - .2 * v  # tyle auto przejedzie, zanim usłyszysz liczbę
+        if d <= 1.2 and v > .8:
+            if not self.stoj and self.licz is not None:
+                self.stoj = True
+                s.mow('Stop!', True, waga=1)
+        elif v > 1:
+            n = int(d / krok) + (1 if d % krok > 0 else 0)
+            if 1 <= n <= self.u("pit_start") and (self.licz is None or n < self.licz):
+                # Pierwsza liczba tylko tuż po minięciu progu, żeby nie zaczynać w połowie
+                self.licz = n
+                s.mow(LICZ[n], True, waga=1)
+
+    def postoj(self, teraz, v):
+        s = self.s
+        kod, trwa, fl = s.g("PlayerCarPitSvStatus", 0), bool(s.g("PitstopActive")), s.g("PitSvFlags", 0)
+        trwa = trwa or kod == 1
+        self.faza = "gotowe" if self.faza == "gotowe" else "stoi"
+        if self.start is None:
+            self.start = teraz
+        if kod >= 100 and not trwa:
+            if self.u("pit_ustaw") and v < .5 and (kod != self.ust_kod or teraz - self.ust_t > 5) and kod in USTAW:
+                self.ust_kod, self.ust_t = kod, teraz
+                s.mow(USTAW[kod][0], True, waga=1)
+            return
+        self.ust_kod = 0
+        pal, bak = s.g("FuelLevel", 0.0), s.pelny_bak()
+        napr, opcja = s.g("PitRepairLeft", 0.0), s.g("PitOptRepairLeft", 0.0)
+        if trwa and not self.trwal:
+            self.trwal, self.zam, self.gotowe, self.pal0 = True, fl & 31, set(), pal
+            self.cel = min(bak or 1e9, pal + s.g("PitSvFuel", 0.0)) if fl & 16 else None
+            self.faza, self.byl_jazda = "stoi", False
+        if self.trwal:
+            self.zam |= fl & 31 if trwa else 0  # dołożone już w trakcie postoju
+            if fl & 16 and self.cel is None:
+                self.cel = min(bak or 1e9, pal + s.g("PitSvFuel", 0.0))
+            czeka = fl & 31 & self.zam if trwa else 0
+            if napr > 1 and not self.napr_pow:
+                self.napr_pow = True
+                s.mow(f"Mandatory repairs, {round(napr)} {odm(round(napr), 'second', 'seconds', 'seconds')}.", waga=1)
+            op = self.zam & 15 and not czeka & 15
+            pa = self.zam & 16 and (not czeka & 16 or self.cel is not None and pal >= self.cel - .15)
+            zostalo = {k for k, x, g in (("op", self.zam & 15, op), ("pa", self.zam & 16, pa)) if x and not g} | (
+                {"na"} if napr > .5 else set())
+            for k, g, t in (("pa", pa, "Fuel's done."), ("op", op, 'Tires are done.')):
+                if g and k not in self.gotowe:
+                    self.gotowe.add(k)
+                    if zostalo and self.u("pit_gotowe"):
+                        s.mow(t, waga=2)
+            if trwa and self.zam and not zostalo and opcja > 2 and not self.opcja_pow:
+                self.opcja_pow = True
+                s.mow(f"Service done. Optional repairs left, {round(opcja)} {odm(round(opcja), 'second', 'seconds', 'seconds')}. You're good to go.", True, waga=1)
+        # Kara zatrzymania: gra zdejmuje czarną flagę, gdy wolno ruszyć
+        kara = bool(s.g("SessionFlags", 0) & CZARNA)
+        if self.trwal and not trwa and napr <= .5:
+            self.trwal = False
+            if kara:
+                s.mow('Service is done, but hold. You have a penalty to serve.', True, waga=1)
+            else:
+                self.jazda()
+        elif self.st_v and not kara and not trwa and not self.byl_jazda:
+            self.jazda()
+        self.st_v = kara
+
+    def jazda(self):
+        self.faza, self.byl_jazda = "gotowe", True
+        if self.u("pit_jazda"):
+            self.s.mow('Go, go, go!', True, waga=1)
+            if self.auto_w_alei():
+                self.s.mow('Careful, car coming down pit lane.', waga=1)
+
+    def auto_w_alei(self):
+        """Czy ktoś jedzie aleją do 45 metrów za mną. Stojący na stanowiskach się nie liczą."""
+        s = self.s
+        p, pow_, al, dl = s.g("CarIdxLapDistPct"), s.g("CarIdxTrackSurface"), s.g("CarIdxOnPitRoad"), s.dlugosc_toru()
+        if not p or not pow_ or not al or not dl:
+            return False
+        return any(i != s.ja and al[i] and pow_[i] == 2 and p[i] >= 0 and 0 < ((p[s.ja] - p[i] + .5) % 1 - .5) * dl < 45
+                   for i in s.kierowcy())
+
+    def widok(self, teraz):
+        if self.faza not in ("dojazd", "stoi", "gotowe"):
+            return None
+        s, fl = self.s, self.s.g("PitSvFlags", 0)
+        zam = self.zam if self.zam is not None else fl & 31
+        op = {k: "" if not zam & b else "czeka" if fl & b and self.faza != "gotowe" else "gotowe" if self.zam is not None else "czeka"
+              for k, b in BIT.items()}
+        napr, opc = s.g("PitRepairLeft", 0.0), s.g("PitOptRepairLeft", 0.0)
+        kod = s.g("PlayerCarPitSvStatus", 0)
+        return {"faza": self.faza, "odl": self.odl if self.faza == "dojazd" else None, "licz": self.licz,
+                "pal": (max(0, s.g("FuelLevel", 0) - self.pal0), self.cel - self.pal0) if self.cel is not None else None,
+                "opony": op, "naprawa": napr if napr > .5 else None, "opcja": opc if opc > .5 else None,
+                "czas": teraz - self.start if self.start is not None else 0,
+                "ustaw": USTAW[kod][1] if kod in USTAW and self.faza == "stoi" else "",
+                "przod_auto": self.faza == "gotowe" and self.auto_w_alei()}
+
+
+class Kary:
+    """Gra podaje tylko, że flaga jest. Powód wynika z tego, co działo się tuż przed nią."""
+
+    def __init__(self, s):
+        self.s = s
+        self.zeruj()
+
+    def zeruj(self):
+        self.kara, self.fl, self.zd, self.inc, self.start_t = None, None, {}, None, None
+        self.vmax = 0.0
+
+    def u(self, k):
+        return self.s.ust.get(k, info.DOM[k])
+
+    def progi(self):
+        """(próg przejazdu przez aleję, kolejne progi, limit wykluczenia); None, gdy sesja ich nie ma."""
+        o = (self.s.g("WeekendInfo") or {}).get("WeekendOptions") or {}
+
+        def n(k):
+            m = re.match(r"\d+", str(o.get(k) or ""))
+            return int(m[0]) if m and int(m[0]) > 0 else None
+        return n("IncidentWarningInitialLimit"), n("IncidentWarningSubsequentLimit"), n("IncidentLimit")
+
+    def incydenty(self):
+        """W wyścigach zespołowych limit liczy punkty całej załogi."""
+        return max(self.s.g("PlayerCarMyIncidentCount", 0), self.s.g("PlayerCarTeamIncidentCount", 0))
+
+    def krok(self, teraz):
+        s = self.s
+        fl, inc = s.g("SessionFlags", 0), self.incydenty()
+        v, lim = s.g("Speed", 0.0), s.boks.limit()
+        if s.g("OnPitRoad") and lim and v > lim + .3:
+            self.vmax = max(self.vmax, v) if teraz - self.zd.get("alejka", -99) < 5 else v
+            self.zd["alejka"] = teraz
+        if s.g("OnPitRoad") and s.g("PitsOpen") is False and s.wyscig() and "aleja" not in self.zd:
+            self.zd["zamk"] = teraz
+        if s.g("OnPitRoad"):
+            self.zd["aleja"] = teraz
+        else:
+            self.zd.pop("aleja", None)
+        st = s.g("SessionState", 0)
+        if self.start_t is None and st == 4 and s.wyscig():
+            self.start_t = teraz if self.fl is not None else -999
+        elif st < 4:
+            self.start_t = None
+        if fl & 0x60000000 and v > .6 and st < 4:  # ruch przy zapalonych światłach startu
+            self.zd["falstart"] = teraz
+        st_fl, self.fl = self.fl, fl
+        st_inc, self.inc = self.inc, inc
+        if st_fl is None:
+            st_fl = 0  # dołączenie w trakcie: flagę i tak trzeba wyjaśnić
+        nowe, zeszlo = fl & ~st_fl, st_fl & ~fl
+        if fl & ZWIN:
+            self.zd["zwin"] = teraz
+        if st_inc is not None and inc > st_inc:
+            p, k, _ = self.progi()
+            if p and inc >= p and (st_inc < p or k and (inc - p) // k > (st_inc - p) // k):
+                self.zd["inc"] = teraz
+        if nowe & DSQ:
+            self.dsq(inc)
+        elif nowe & NAPRAWA:
+            self.ustaw('Meatball flag', 'The car is too damaged to continue safely',
+                       'Box for repairs', "naprawa")
+        elif nowe & CZARNA:
+            self.czarna(teraz, inc)
+        elif nowe & ZWIN and self.u("kary"):
+            s.mow("Slow down and give the time back, or you'll get a penalty.", True, waga=1)
+        if zeszlo & ZWIN and not fl & (CZARNA | DSQ) and self.u("kary"):
+            s.mow('Okay, slowdown is cleared.', waga=2)
+        if self.kara and not fl & (CZARNA | NAPRAWA | DSQ):
+            if self.kara["rodzaj"] != "dsq" and self.u("kary") and not (s.boks.st_v or s.boks.byl_jazda):
+                s.mow('Penalty served.' if self.kara["rodzaj"] == "kara" else 'Meatball is cleared.', waga=1)
+            self.kara = None
+        if self.kara and self.kara["rodzaj"] != "dsq" and s.wyscig():
+            n = 3 - s.od(self.kara["od"])
+            if n < self.kara["okr"]:
+                self.kara["okr"] = max(0, n)
+                if n > 0 and self.u("kary"):
+                    s.mow(f"Don't forget the {('repairs' if self.kara['rodzaj'] == 'naprawa' else 'penalty')}. You have "
+                          + ('' if n == 1 else '') + okr(n) + ".", waga=1)
+        if self.kara and self.kara["rodzaj"] == "kara" and s.zmiana("kara_aleja", bool(s.g("OnPitRoad"))) is not None \
+                and s.g("OnPitRoad") and s.g("PitSvFlags", 0) & 127:
+            if self.u("kary_kasuj"):
+                s.ir.pit_command(0)
+                s.mow('I cleared the pit service so you can serve the penalty. Request it again afterwards.', waga=1)
+            elif self.u("kary"):
+                s.mow('You still have pit service selected. It may add time to your penalty stop.', waga=1)
+
+    def dsq(self, inc):
+        _, _, l = self.progi()
+        p = f'Incident limit: {inc} of {l}' if l and inc >= l else "The sim doesn't give a reason. Check the message in the sim"
+        self.ustaw('Disqualified', p, 'Get off the racing line and retire the car', "dsq")
+
+    def czarna(self, teraz, inc):
+        z, p = self.zd, self.progi()[0]
+        stoj = 'Stop in your box and hold until I say go'
+        przejazd = 'Drive through the pits without stopping'
+        nie_wiem = "Come to the pits. The sim shows whether it's a drive through or a stop and go"
+
+        def niedawno(k, ile):
+            return teraz - z.get(k, -999) < ile
+        if niedawno("inc", 5):
+            w = f'Incident penalty: you have {inc}, the penalty starts at {p}', przejazd
+        elif niedawno("alejka", 12):
+            lim = self.s.boks.limit()
+            w = (f"Speeding in pit lane: {round(self.vmax * 3.6)} kilometers per hour, limit {round(lim * 3.6)}", nie_wiem)
+        elif niedawno("zamk", 20):
+            w = 'Entering the pits while they were closed', nie_wiem
+        elif niedawno("zwin", 25):
+            w = 'Probably cutting the track and not giving the time back', stoj
+        elif niedawno("falstart", 30) or self.start_t is not None and 0 <= teraz - self.start_t < 30:
+            w = 'Probably a jump start', nie_wiem
+        else:
+            w = "The sim doesn't give a reason. Check the message in the sim", nie_wiem
+        self.ustaw('Black flag', *w, "kara")
+        self.kara["przejazd"] = w[1] == przejazd
+
+    def ustaw(self, tyt, powod, jak, rodzaj):
+        s = self.s
+        self.kara = {"tyt": tyt, "powod": powod, "jak": jak, "rodzaj": rodzaj, "od": s.moj_dyst(), "okr": 3}
+        if self.u("kary"):
+            s.mow(self.zdanie(), True, waga=1)
+
+    def zdanie(self, pelne=False):
+        k = self.kara
+        t = f"{k['tyt']}. {k['powod']}. {k['jak']}."
+        if k["rodzaj"] != "dsq" and self.s.wyscig():
+            if pelne or k["okr"] == 3:
+                t += f" You have {okr(k['okr'])} to serve it." if k["okr"] else ' Pit now.'
+            if pelne and k["rodzaj"] == "kara":
+                t += " Don't tow or reset, and clear your pit service."
+        return t
+
+    def opis(self):
+        fl, s = self.fl or 0, self.s
+        if self.kara:
+            return self.zdanie(True)
+        if fl & ZWIN:
+            return "You have a slowdown for cutting the track. Lift and give the time back, and there won't be a penalty."
+        p, k, l = self.progi()
+        t = f'No penalty. Incidents: {self.incydenty()}'
+        return t + (f', penalty at {p}' if p else "") + (f", limit {l}" if l else "") + "."
+
+    def widok(self):
+        k = self.kara
+        return dict({x: k[x] for x in ("tyt", "powod", "jak")},
+                    okr=k["okr"] if k["rodzaj"] != "dsq" and self.s.wyscig() else None) if k else None
+
+
+class Obok:
+    """Spotter: kto jest obok i ile aut jedzie w jednym rzędzie."""
+    DL = 4.9  # długość auta: tyle metrów różnicy to jeszcze obok siebie
+
+    def __init__(self, s):
+        self.s = s
+        self.zeruj()
+
+    def zeruj(self):
+        self.stan, self.kand, self.kand_t, self.ost_t = (1, 1), None, 0.0, 0.0
+        self.przod, self.przod_t, self.przod_mow = 0, 0.0, -99
+        self.mowil = False  # czy od ostatniego "czysto" coś zapowiedziałem
+
+    def u(self, k):
+        return self.s.ust.get(k, info.DOM[k])
+
+    def pozycje(self):
+        """Odległości innych aut w metrach, dodatnie z przodu. Bez aut w boksach."""
+        s = self.s
+        p, al, dl, pow_ = s.g("CarIdxLapDistPct"), s.g("CarIdxOnPitRoad"), s.dlugosc_toru(), s.g("CarIdxTrackSurface")
+        if not p or not dl or p[s.ja] < 0:
+            return []
+        return [((p[i] - p[s.ja] + .5) % 1 - .5) * dl for i in s.kierowcy()
+                if i != s.ja and p[i] >= 0 and not (al and al[i]) and not (pow_ and pow_[i] < 0)]
+
+    def ile(self, clr, d):
+        if clr <= 1:
+            return 1
+        n = 2 if clr in (2, 3) else 3
+        obok = 1 + sum(abs(x) < self.DL for x in d)
+        return min(5, obok) if n == 3 and obok > 3 else n
+
+    def tekst(self, clr, n):
+        if clr in (2, 3):  # jedno auto obok: tylko strona, bez liczenia aut w rzędzie
+            return None if not self.u("sp_jedno") else 'Car left.' if clr == 2 else 'Car right.'
+        if not self.u("sp_rzad"):
+            return {2: 'Car left.', 3: 'Car right.', 4: 'Cars both sides.', 5: 'Two cars left.',
+                    6: 'Two cars right.'}.get(clr)
+        en = self.u("sp_slowa") == "en"
+        if n >= 4:
+            return {4: "Four wide!", 5: "Five wide!"}[n] if en else {4: 'Four wide!', 5: 'Five wide!'}[n]
+        trzy = "Three wide" if en else 'Three wide'
+        return {4: f"{trzy}, you're in the middle.", 5: f'{trzy}, two on your left.',
+                6: f'{trzy}, two on your right.'}.get(clr)
+
+    def przejscie(self, byl, clr, n):
+        """Zdanie na zmianę sytuacji, jak u spottera w iRacing: mówi też, która strona się zwolniła."""
+        if clr == 1:
+            return 'All clear.' if self.mowil else None
+        if byl == 4 and clr in (2, 3):
+            return 'Clear right.' if clr == 2 else 'Clear left.'
+        if self.u("sp_jedno"):
+            if (byl, clr) in ((2, 3), (5, 3), (3, 2), (6, 2)):
+                return 'Clear left, car right.' if clr == 3 else 'Clear right, car left.'
+            if (byl, clr) in ((5, 2), (6, 3)):
+                return 'One still on your left.' if clr == 2 else 'One still on your right.'
+        return self.tekst(clr, n)
+
+    def krok(self, teraz):
+        s = self.s
+        clr = s.g("CarLeftRight", 0)
+        if not s.ust.get("spotter") or s.g("OnPitRoad") or not s.g("IsOnTrack"):
+            self.stan, self.kand = (1, 1), None
+            return
+        d = self.pozycje()
+        nowy = (clr if clr > 1 else 1, self.ile(clr, d))
+        if nowy != self.stan:
+            if nowy != self.kand:
+                self.kand, self.kand_t = nowy, teraz
+            # Nowe zagrożenie od razu, a "czysto" dopiero, gdy auto naprawdę zniknie
+            czekaj = (.0 if nowy[1] > self.stan[1] else .3 if nowy[0] == 1 else .25) if nowy[0] != self.stan[0] else .7
+            # Ta sama strona, inna liczba aut: auto tuż za kimś obok potrafi wchodzić i wychodzić z zasięgu co chwilę
+            if teraz - self.kand_t >= czekaj:
+                byl, self.stan, self.kand, self.ost_t = self.stan[0], nowy, None, teraz
+                t = self.przejscie(byl, *nowy)
+                self.mowil = nowy[0] != 1 and bool(t or self.mowil)
+                if t:
+                    s.mow(t, True)
+        else:
+            self.kand = None
+            if clr > 1 and self.mowil and self.u("sp_nadal") and teraz - self.ost_t >= 5:
+                self.ost_t = teraz
+                s.mow('Still there on the left.' if clr in (2, 5) else 'Still there on the right.' if clr in (3, 6) else 'Still in the middle.', True)
+        if self.u("sp_przod") and s.sciganie() and self.stan[0] == 1:
+            self.przed(teraz, d)
+
+    def przed(self, teraz, d):
+        """Auta jadące obok siebie do dwóch sekund przede mną."""
+        zas = max(25.0, 2.0 * s_v) if (s_v := self.s.g("Speed", 0.0)) > 15 else 0
+        x = sorted(a for a in d if self.DL < a < zas)
+        n = max((sum(0 <= b - a < self.DL * .8 for b in x) for a in x), default=0)
+        n = 3 if n > 2 else 0
+        if n != self.przod:
+            self.przod, self.przod_t = n, teraz
+        elif n and teraz - self.przod_t >= .8 and teraz - self.przod_mow > 20:
+            self.przod_mow = teraz
+            en = self.u("sp_slowa") == "en"
+            self.s.mow('Three wide ahead.' if en else 'Three wide ahead.', True)

@@ -1,0 +1,2453 @@
+"""Logika inżyniera: czyta telemetrię, odpowiada na komendy i sam ostrzega."""
+import json
+import math
+import os
+import queue
+import re
+import statistics
+import threading
+import time
+import traceback
+from collections import deque
+
+import irsdk
+
+import ai
+import boks
+import druzyna
+import gadka
+import glos
+import komendy
+import kontrola
+import ocena
+import spotter
+import mapa
+import numery
+import styl
+import szkody
+import taktyka
+import tor
+import trener
+
+PC = irsdk.PitCommandMode
+# Gra potrafi podać przy licencji A kolor zielony od B, więc kolor wynika z litery
+LICENCJE = {"A": "#0153db", "B": "#00c702", "C": "#feec04", "D": "#fc8a27"}
+OPONY = {"lf": ("lewa przednia", PC.lf, 1), "rf": ("prawa przednia", PC.rf, 2),
+         "lr": ("lewa tylna", PC.lr, 4), "rr": ("prawa tylna", PC.rr, 8)}
+MOKRO = {1: "suchy", 2: "prawie suchy", 3: "minimalnie wilgotny", 4: "lekko mokry",
+         5: "umiarkowanie mokry", 6: "bardzo mokry", 7: "ekstremalnie mokry"}
+F = irsdk.Flags
+# dane z telemetrii -> pole tabeli wyników, które je zastępuje (miejsca w klasie gra liczy tam od zera)
+# Gra nie zawsze wypełnia tabelę w opisie sesji, dlatego są też CarIdxF2Time (poza wyścigiem: najlepszy czas) i własna pamięć
+BLAD = object()  # komenda nie dała rady policzyć odpowiedzi
+
+
+class Kody:
+    """PlayerIncidents trwa w grze jedną klatkę (60 na sekundę), a silnik czyta co trzecią.
+    Ten wątek ma własne połączenie z grą, patrzy na każdą klatkę i zatrzymuje kod na pół sekundy."""
+    TRZYMAJ = .5
+
+    def __init__(self):
+        self.kod, self.t, self.dziala = 0, -99.0, False
+
+    def start(self):
+        if not self.dziala:
+            self.dziala = True
+            threading.Thread(target=self.petla, daemon=True).start()
+
+    def petla(self):
+        ir, proba, st = irsdk.IRSDK(), -99.0, None
+        while self.dziala:
+            try:
+                if not (ir.is_initialized and ir.is_connected):
+                    if ir.is_initialized:
+                        ir.shutdown()
+                    if time.monotonic() - proba < 2:
+                        time.sleep(.5)
+                        continue
+                    proba = time.monotonic()
+                    if not ir.startup() or not ir.is_connected:
+                        continue
+                ir.freeze_var_buffer_latest()
+                t = ir["SessionTime"]
+                if t == st or not ir["IsOnTrack"]:
+                    time.sleep(.005 if t == st else .2)
+                    continue
+                st = t
+                k = (ir["PlayerIncidents"] or 0) & 0xFF
+                if k:
+                    self.kod, self.t = k, time.monotonic()
+            except Exception:
+                time.sleep(1)
+
+    def teraz(self):
+        return self.kod if time.monotonic() - self.t < self.TRZYMAJ else 0
+Z_WYNIKOW = {"CarIdxBestLapTime": ("FastestTime", 0), "CarIdxLastLapTime": ("LastTime", 0), "CarIdxClassPosition": ("ClassPosition", 1)}
+PLIK = os.path.join(glos.DANE, "spalanie.json")
+CZASY = os.path.join(glos.DANE, "czasy.json")
+BRAK_SP = "Jeszcze liczę spalanie. Przejedź kawałek okrążenia."
+ZOLTA = F.yellow | F.yellow_waving | F.caution | F.caution_waving
+
+
+_yaml = irsdk.IRSDK._get_session_info_binary
+
+
+def wyniki_gry(d):
+    """Tabele wyników wszystkich części sesji: numer części -> {auto: wiersz}."""
+    w = {}
+    for cz in re.split(rb"\n *- SessionNum: *", d)[1:]:
+        nr, tab = re.match(rb"\d+", cz), re.search(rb"\n *ResultsPositions: *\r?\n((?: *- Position:| {4,}\w+:)[^\0]*)", cz)
+        if not nr:
+            continue
+        w[int(nr[0])] = t = {}
+        for r in re.split(rb"(?:^|\n) *- (?=Position:)", tab[1])[1:] if tab else ():
+            x = {k.decode(): float(v) if b"." in v else int(v) for k, v in re.findall(rb"(?:^|\n) *(\w+): *(-?\d+(?:\.\d+)?)(?=\s|$)", r)}
+            if "CarIdx" in x:
+                t[x["CarIdx"]] = x
+    return w
+
+
+def _krotko(self, klucz):
+    """Wyniki wszystkich aut w SessionInfo mają tysiące linii, a ich wczytanie potrafi przyciąć okno.
+    Wyniki czytamy więc sami, a do zwykłego wczytania zostaje tylko opis sesji."""
+    d = _yaml(self, klucz)
+    if klucz == "SessionInfo" and d:
+        self._wyniki = wyniki_gry(d)
+        self._oficjalne = {int(n) for n, x in re.findall(rb"\n *- SessionNum: *(\d+)(?:(?!\n *- SessionNum:)[\s\S])*?ResultsOfficial: *(\d)", d) if x == b"1"}
+        d = b"\n".join(x for x in d.split(b"\n") if re.match(rb"SessionInfo:| *Sessions:| *(?:- )?Session(?:Num|Type|Name|Laps|Time|TrackRubberState):", x))
+    return d
+
+
+irsdk.IRSDK._get_session_info_binary = _krotko
+
+
+def odm(n, a, b, c):
+    """Odmiana: 1 litr, 2 litry, 5 litrów."""
+    n = abs(int(n))
+    return a if n == 1 else b if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14) else c
+
+
+def okr(n):
+    return f"{n} {odm(n, 'okrążenie', 'okrążenia', 'okrążeń')}"
+
+
+def litry(n):
+    return f"{n} {odm(n, 'litr', 'litry', 'litrów')}"
+
+
+def ul(x, m=1):
+    return f"{x:.{m}f}".replace(".", ",")
+
+
+def czas(s):
+    m, r = divmod(round(s, 1), 60)
+    return (f"{int(m)} {odm(m, 'minuta', 'minuty', 'minut')} " if m else "") + f"{ul(r)} sekundy"
+
+
+class Silnik:
+    def __init__(self, ir, mow, ustaw, zegar=time.monotonic):
+        self.ir, self.mow_fn, self.ust, self.zegar = ir, mow, ustaw, zegar
+        self.kolejka = queue.Queue()
+        self.ostatnia = ""
+        self.stan = {}
+        self.dziala = True
+        self.auto_klucz = None
+        self.mapa, self.zgloszone = mapa.Mapa(), set()
+        self.trener, self.tr_czeka, self.cicho = trener.Trener(ustaw), None, False
+        self.numery, self.num_w = numery.Numery(), -1
+        self.boks, self.kary, self.obok = boks.Boks(self), boks.Kary(self), boks.Obok(self)
+        self.spot = spotter.Spotter(self)
+        self.kontrola, self.zespol = kontrola.Kontrola(self), druzyna.Druzyna(ustaw)
+        self.szkody = szkody.Szkody(self)
+        self.taktyka = taktyka.Taktyka(self)
+        self.kody = Kody()
+        self.wpadka = None
+        self.agent, self.mysli, self.czeka = ai.Agent(ustaw), False, None
+        self.czasy, self.tempo = deque(maxlen=8), {}
+        self.pam_sp = None  # spalanie zapamiętane z poprzedniej jazdy tym autem na tym torze
+        self.pamiec, self.klatka = {}, {}
+        try:
+            with open(PLIK, encoding="utf-8") as f:
+                self.pamiec = json.load(f)
+        except (OSError, ValueError):
+            pass
+        self.reset()
+
+    def reset(self):
+        self.hist, self.klatka, self.tor = {}, {}, tor.Tor()
+        self.jechal, self.stoi, self.wyp = set(), {}, {}
+        self.okr_nr = None
+        if hasattr(self, "spot"):
+            self.spot.zeruj()
+        # Spalanie liczone na bieżąco: kawałki (okrążenia, litry) tylko z czystej jazdy
+        self.kaw, self.kaw_d, self.kaw_f, self.pal_stare = deque(), 0.0, 0.0, None
+        self.form, self.form_st = [0.0, 0.0, False], None  # formujące: droga, litry, czy już zapisane
+        self.sr_d, self.sr_pct, self.sr_baza = 0.0, None, None  # okrążenia, które sam przejechałem w tej części sesji
+        self.sam_pit = False
+        self.ogl, self.ogl_t, self.kam_byla = None, -99, None  # auto oglądane: kliknięte albo wybrane kamerą w grze
+        self.start_d = {}  # auto -> (miejsce na torze, postęp od zielonej flagi)
+        self.widziane = {}  # ostatnie znane czasy aut, które już wyszły z gry
+        self.pal_okr, self.pal_o = deque(maxlen=12), None  # litry na pełnych czystych okrążeniach; [droga, litry] obecnego
+        self.st_d = self.st_f = 0.0
+        self.korekta, self.reczne = 0, False
+        self.okr_brudne = True
+        self.pit_byl = None
+        self.pogoda_hist, self.pog_kl, self.pog = deque(maxlen=400), None, []
+        self.sprawdz_pit = None
+        # Stint: okrążenie i chwila startu, spalanie, wiek opon, pomiar postoju
+        self.st_okr = self.st_t = self.op_okr = self.aleja_t = self.stoi_t = None
+        self.pity = []  # gdzie zjeżdżałem w tej sesji, do paska stintów
+        self.stal, self.nowe_opony = 0.0, False
+        self.pop = {}
+        self.bylo = {}
+        self.sesja = self.mokro = None
+        self.tr_czeka = None
+        if hasattr(self, "trener"):
+            self.trener.pr = self.trener.ost = None
+            self.boks.zeruj(), self.kary.zeruj(), self.obok.zeruj()
+        if hasattr(self, "taktyka"):
+            self.taktyka.zeruj()
+
+    # --- pomocnicze -------------------------------------------------------
+    def g(self, nazwa, dom=None):
+        if nazwa not in self.klatka:
+            try:
+                self.klatka[nazwa] = self.ir[nazwa]
+            except Exception as e:
+                self.klatka[nazwa] = None
+                if nazwa not in self.zgloszone:
+                    self.zgloszone.add(nazwa)
+                    print("gra nie oddała", nazwa, repr(e)[:300], flush=True)
+            if nazwa in Z_WYNIKOW:
+                self.klatka[nazwa] = self.osobno(lambda: self.uzupelnij(nazwa, self.klatka[nazwa]), self.klatka[nazwa], "tabela wyników")
+        v = self.klatka[nazwa]
+        if nazwa == "PlayerIncidents" and not (isinstance(v, int) and v & 0xFF) and hasattr(self, "kody"):
+            k = self.kody.teraz()  # kod z klatki, której silnik sam nie widział
+            if k:
+                return k
+        return dom if v is None else v
+
+    def tabela(self):
+        """Oficjalna tabela bieżącej części sesji: auto -> wiersz z gry."""
+        if "_tab" not in self.klatka:
+            n = self.g("SessionNum", 0)
+            s = next((x for x in (self.g("SessionInfo") or {}).get("Sessions") or [] if x.get("SessionNum", n) == n), {})
+            self.klatka["_tab"] = (getattr(self.ir, "_wyniki", None) or {}).get(n) or {
+                r["CarIdx"]: r for r in s.get("ResultsPositions") or [] if isinstance(r, dict) and "CarIdx" in r}
+        return self.klatka["_tab"]
+
+    def kwalifikacje(self):
+        s = (self.g("SessionInfo") or {}).get("Sessions") or []
+        return any("qualif" in str(x.get("SessionType", "")).lower() for x in s if x.get("SessionNum") == self.g("SessionNum", 0))
+
+    def tabela_kwal(self):
+        """Tabela kwalifikacji z gry: auto -> wiersz. Są w niej wszyscy, także auta bez czasu, w kolejności startowej."""
+        if "_kwal" not in self.klatka:
+            w = (self.g("QualifyResultsInfo") or {}).get("Results") or []
+            self.klatka["_kwal"] = {r["CarIdx"]: r for r in w if isinstance(r, dict) and "CarIdx" in r}
+        return self.klatka["_kwal"]
+
+    def uzupelnij(self, nazwa, v):
+        """Gdy kierowca zjedzie do garażu albo wyjdzie, telemetria gubi jego czasy. Tabela wyników nadal je ma."""
+        if not v:
+            return v
+        v, (pole, plus), tab, pam = list(v), Z_WYNIKOW[nazwa], self.tabela(), self.widziane.setdefault(nazwa, {})
+        kw = self.tabela_kwal() if nazwa == "CarIdxBestLapTime" and self.kwalifikacje() else {}
+        f2 = self.g("CarIdxF2Time") if nazwa == "CarIdxBestLapTime" and not self.wyscig() else None
+        for i, x in enumerate(v):
+            if x > 0:
+                if plus == 0:
+                    # Po powrocie na tor gra liczy najlepszy czas od nowa, więc zostaje lepszy z obu
+                    pam[i] = v[i] = min(x, pam.get(i, x)) if nazwa == "CarIdxBestLapTime" else x
+                continue
+            t = tab.get(i, {}).get(pole)
+            if isinstance(t, (int, float)) and t + plus > 0:
+                v[i] = t + plus
+            elif isinstance(kw.get(i, {}).get("FastestTime"), (int, float)) and kw[i]["FastestTime"] > 0:
+                v[i] = kw[i]["FastestTime"]
+            elif f2 and i < len(f2) and 10 < f2[i] < 3600:
+                v[i] = f2[i]
+            elif i in pam:
+                v[i] = pam[i]
+        if plus and not self.wyscig():
+            return self.miejsca(v)
+        if plus and not self.sciganie() and not any(x > 0 for x in v):  # przed startem: pola startowe
+            for i, r in self.tabela_kwal().items():
+                if i < len(v) and isinstance(r.get("ClassPosition"), int):
+                    v[i] = r["ClassPosition"] + 1
+        return v
+
+    def miejsca(self, poz):
+        """Trening i kwalifikacje: miejsce w klasie wynika z najlepszego czasu. Od grudnia 2026 gra często podaje tu zera.
+        Auto bez znanego czasu, ale z miejscem podanym przez grę, wchodzi na to miejsce."""
+        naj, klasy, gr = self.g("CarIdxBestLapTime") or [], self.g("CarIdxClass"), {}
+        kw = self.kwalifikacje() and self.tabela_kwal()
+        for i in self.kierowcy():
+            if i < len(poz):
+                gr.setdefault(klasy[i] if klasy else 0, []).append(i)
+        w = [0] * len(poz)
+        for k in gr.values():
+            kol = sorted((i for i in k if i < len(naj) and naj[i] > 0), key=lambda i: (naj[i], i))
+            for i in sorted((i for i in k if i not in kol and poz[i] > 0), key=lambda i: poz[i]):
+                kol.insert(min(poz[i] - 1, len(kol)), i)
+            if kol and kw:  # auta bez czasu startują za tymi z czasem, w kolejności z gry
+                kol = [i for i in kol if naj[i] > 0] + sorted((i for i in k if not naj[i] > 0), key=lambda i: (kw.get(i, {}).get("Position", 999), i))
+            for n, i in enumerate(kol, 1):
+                w[i] = n
+        return w
+
+    def klucz_czasow(self):
+        nr = (self.g("WeekendInfo") or {}).get("SubSessionID") or 0
+        return f"{nr}|{self.g('SessionNum', 0)}" if nr else None
+
+    def wczytaj_czasy(self):
+        """Czasy rywali z tej samej sesji, gdy program włączono ponownie."""
+        try:
+            with open(CZASY, encoding="utf-8") as f:
+                d = json.load(f)
+            if d["klucz"] == self.klucz_czasow() is not None:
+                self.sr_d, self.sr_baza = float(d.get("sr_d") or 0), int(d.get("sr_baza") or 0)
+                self.widziane = {k: {int(i): float(x) for i, x in q.items()} for k, q in d["dane"].items() if k in Z_WYNIKOW}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            pass
+
+    def zapisz_czasy(self, teraz):
+        k = self.klucz_czasow()
+        if not k or teraz - self.pop.get("czasy", -99) < 20:
+            return
+        self.pop["czasy"], t = teraz, json.dumps({"klucz": k, "dane": self.widziane, "sr_d": round(self.sr_d, 3), "sr_baza": self.sr_baza or 0})
+        if t != self.pop.get("czasy_t"):
+            self.pop["czasy_t"] = t
+            with open(CZASY, "w", encoding="utf-8") as f:
+                f.write(t)
+
+    def diagnostyka(self, teraz):
+        """Gdy auto ma pozycję, a nie ma czasu, zapisuje, co dokładnie podała gra. Plik zostaje na tym komputerze."""
+        if teraz - self.pop.get("diag", -1e9) < 600 or self.tabela() or not any(x > 0 for x in self.g("CarIdxBestLapTime") or []):
+            return
+        self.pop["diag"] = teraz
+        ir = self.ir
+        try:
+            h = ir._header
+            sur = ir._shared_mem[h.session_info_offset:h.session_info_offset + h.session_info_len].rstrip(b"\0")
+        except AttributeError:
+            return
+        with open(os.path.join(glos.DANE, "diagnostyka.txt"), "w", encoding="utf-8") as f:
+            f.write(json.dumps({k: ir[k] for k in ("SessionNum", "CarIdxClassPosition", "CarIdxPosition", "CarIdxBestLapTime", "CarIdxLastLapTime")}, default=str))
+            f.write("\n\n" + sur[:400000].decode("utf-8", "replace"))
+
+    def klatka_nowa(self):
+        self.ir.freeze_var_buffer_latest()
+        self.klatka = {}
+
+    def poziom(self):
+        """Rozmowność: 0 milczy, 1 tylko ważne, 2 normalnie, 3 wszystko."""
+        return 0 if self.cicho else self.ust.get("rozmowa", 2)
+
+    def mow(self, t, pilne=False, waga=0):
+        """waga: od jakiej rozmowności to mówić; 0 to odpowiedź na pytanie, więc zawsze."""
+        if waga > self.poziom():
+            return
+        if not pilne:
+            self.ostatnia = t
+            t = styl.ustyluj(t, glos.kobieta(self.ust.get("glos")))
+        self.mow_fn(t, pilne)
+
+    def polacz(self):
+        ir = self.ir
+        if getattr(ir, "is_initialized", False) and ir.is_connected:
+            return True
+        if getattr(ir, "is_initialized", False):
+            ir.shutdown()
+            self.reset()
+        return bool(ir.startup()) and bool(ir.is_connected)
+
+    @property
+    def ja(self):
+        return self.g("PlayerCarIdx", 0)
+
+    def kierowcy(self):
+        k = self.klatka.get("_kier")  # pytają o to setki razy w jednej klatce
+        if k is None:
+            k = self.klatka["_kier"] = {d["CarIdx"]: d for d in (self.g("DriverInfo") or {}).get("Drivers", [])
+                                        if not d.get("CarIsPaceCar") and not d.get("IsSpectator")}
+        return k
+
+    def nazwisko(self, i):
+        d = self.kierowcy().get(i, {})
+        # iRacing dokleja cyfry do powtarzających się nazwisk
+        return (d.get("UserName") or "nieznany").split()[-1].rstrip("0123456789")
+
+    def wyscig(self):
+        w = self.klatka.get("_wyscig")
+        if w is None:
+            s = (self.g("SessionInfo") or {}).get("Sessions", [])
+            n = self.g("SessionNum", 0)
+            w = self.klatka["_wyscig"] = n < len(s) and "race" in str(s[n].get("SessionType", "")).lower()
+        return w
+
+    def sciganie(self):
+        return self.wyscig() and self.g("SessionState") == irsdk.SessionState.racing
+
+    def klasa(self):
+        """Auta z mojej klasy."""
+        k = self.klatka.get("_moja_klasa")
+        if k is None:
+            kl, ja = self.g("CarIdxClass"), self.ja
+            k = self.klatka["_moja_klasa"] = [i for i in self.kierowcy() if not kl or kl[i] == kl[ja]]
+        return k
+
+    def kolejnosc(self):
+        """Klasa od pierwszego do ostatniego. W wyścigu z pozycji na torze, na żywo:
+        iRacing sam odświeża pozycje dopiero na linii mety."""
+        if "_kol" not in self.klatka:
+            poz = self.g("CarIdxClassPosition") or []
+            k = self.klasa()
+            if self.sciganie():
+                w = [i for i in self.na_zywo(k) if i in self.tor.d]
+            else:
+                w = sorted((i for i in k if i < len(poz) and poz[i] > 0), key=lambda i: poz[i])
+            self.klatka["_kol"] = w
+        return self.klatka["_kol"]
+
+    def od_startu(self):
+        """Pierwsze okrążenie: licznik okrążeń gry zmienia się wtedy u każdego w innej chwili, więc kolejność liczymy
+        z samego ruchu od zielonej flagi. Zwraca {auto: postęp} albo None, gdy lider skończył już okrążenie."""
+        if "_start" not in self.klatka:
+            lc, p, w = self.g("CarIdxLapCompleted"), self.g("CarIdxLapDistPct"), None
+            kier = self.kierowcy()
+            if self.sciganie() and lc and p and max((lc[i] for i in kier), default=1) < 1:
+                w = self.start_d
+                for i, (x, d) in list(w.items()):
+                    if p[i] >= 0:
+                        w[i] = (p[i], d + (p[i] - x + .5) % 1 - .5)
+                kw = self.tabela_kwal()
+                for i in sorted((i for i in kier if i not in w and p[i] >= 0), key=lambda i: (kw.get(i, {}).get("Position", 999), i)):
+                    a = next(iter(w.values()), (p[i], 0.0))
+                    w[i] = (p[i], a[1] + (p[i] - a[0] + .5) % 1 - .5)
+                w = {i: d for i, (_, d) in w.items()}
+            elif self.start_d:
+                self.start_d = {}
+            self.klatka["_start"] = w
+        return self.klatka["_start"]
+
+    def na_zywo(self, k):
+        """Auta k w kolejności na torze. Te, których jeszcze nie widać, są na końcu, w kolejności z gry."""
+        d, kw, poz = self.od_startu(), self.tabela_kwal(), self.g("CarIdxClassPosition") or []
+        if d is None:
+            d = self.tor.d
+        else:  # w boksie na pierwszym okrążeniu: start z alei albo postój, czyli za wszystkimi
+            al = self.g("CarIdxOnPitRoad")
+            d = {i: x for i, x in d.items() if not (al and al[i])}
+        return sorted((i for i in k if i in d), key=lambda i: -d[i]) + sorted(
+            (i for i in k if i not in d), key=lambda i: ((poz[i] if i < len(poz) else 0) or 999, kw.get(i, {}).get("Position", 999), i))
+
+    def moja_poz(self):
+        k = self.kolejnosc()
+        return k.index(self.ja) + 1 if self.ja in k else 0
+
+    def licz_tempo(self):
+        """Ostatnie okrążenia każdego auta: o liczbie okrążeń wyścigu decyduje tempo lidera."""
+        for i, o in enumerate(self.g("CarIdxLastLapTime") or []):
+            if o > 0:
+                h = self.tempo.setdefault(i, deque(maxlen=8))
+                if not h or h[-1] != o:
+                    h.append(o)
+
+    def rowne(self, c, e):
+        """Okrążenia bez postojów i przygód."""
+        c = [x for x in c if .8 * e < x < 1.6 * e]
+        return [x for x in c if x <= 1.04 * statistics.median(c)]
+
+    def czas_auta(self, i):
+        """Tempo auta ze średniej ostatnich równych okrążeń, a gdy ich nie ma, czas klasy."""
+        e = self.kierowcy().get(i, {}).get("CarClassEstLapTime") or self.sr_okr()
+        c = self.rowne(self.tempo.get(i, ()), e)
+        return sum(c) / len(c) if c else e
+
+    def niepewnosc(self, c, n):
+        """O ile (ułamek) średnia z n następnych okrążeń może się różnić od średniej z okrążeń c."""
+        if len(c) < 3:
+            return .012
+        m = sum(c) / len(c)
+        return min(.02, max(.0015, 2.6 * statistics.stdev(c) / m * (1 / max(1, n) + 1 / len(c)) ** .5 + .0005))
+
+    def sr_okr(self):
+        """Średnie tempo. Okrążenia z postojem, wyjazdem z boksu albo przygodą nie mogą go zaniżyć."""
+        e = (self.g("DriverInfo") or {}).get("DriverCarEstLapTime") or 90.0
+        c = self.rowne(self.czasy, e)
+        return sum(c) / len(c) if c else e
+
+    def luka(self, i, od=None):
+        """Czas na torze do auta i: dodatni = z przodu (niezależnie od dubla). od: czyim okiem, zwykle moim."""
+        return self.luka_zr(i, od)[0]
+
+    def luka_zr(self, i, od=None):
+        """(luka, czy zmierzona). Bez pomiaru (auto świeżo na torze) szacujemy z odległości."""
+        p, e, ja = self.g("CarIdxLapDistPct"), self.g("CarIdxEstTime"), self.ja if od is None else od
+        if not p or p[i] < 0 or p[ja] < 0:
+            return None, False
+        dp = (p[i] - p[ja] + 0.5) % 1 - 0.5
+        ok = (self.g("DriverInfo") or {}).get("DriverCarEstLapTime") or self.sr_okr()
+        d = self.tor.d
+        if i in d and ja in d:
+            l = self.tor.luka(ja, i, d[i] - dp) if dp >= 0 else self.tor.luka(i, ja, d[ja] + dp)
+            if l is not None and l < ok:
+                return (l if dp >= 0 else -l), True
+        dt = (e[i] - e[ja] + ok / 2) % ok - ok / 2 if e else dp * ok
+        # Różne klasy mają inne czasy szacowane; wtedy pewniejsza jest odległość
+        if dt * dp < 0 or abs(dt - dp * ok) > 0.1 * ok:
+            dt = dp * ok
+        return dt, False
+
+    def odstep(self, tyl, przod):
+        """Strata w wyścigu: ('s', sekundy) albo ('okr', pełne okrążenia)."""
+        d = self.tor.d
+        dd, st = d[przod] - d[tyl], self.od_startu()
+        if st and przod in st and tyl in st:
+            dd = max(0.0, st[przod] - st[tyl])
+        if dd >= 1:
+            return "okr", int(dd)
+        l = self.tor.luka(tyl, przod, d[tyl])
+        return "s", l if l is not None else dd * self.czas_auta(tyl)
+
+    def sasiad(self, krok):
+        k = self.kolejnosc()
+        if self.ja not in k:
+            return None
+        n = k.index(self.ja) + krok
+        return k[n] if 0 <= n < len(k) else None
+
+    def dystans(self, i):
+        return self.tor.d.get(i, self.g("CarIdxLap")[i] + self.g("CarIdxLapDistPct")[i])
+
+    def trend(self, i):
+        """Zmiana luki na okrążenie (ujemna = luka maleje), liczona cały czas od nowa."""
+        h = self.hist.get(i)
+        if not h:
+            return None
+        teraz, l, _ = h[-1]
+        ok = self.sr_okr()
+        # Próbki są co około sekundę i po kolei, więc szukamy tylko w okolicy, a nie w całej historii
+        j = max(0, min(len(h) - 1, len(h) - 1 - round(ok)))
+        while j > 0 and h[j][0] > teraz - ok:
+            j -= 1
+        while j < len(h) - 1 and h[j + 1][0] <= teraz - ok:
+            j += 1
+        stare = h[j]
+        if j < len(h) - 1 and abs(h[j + 1][0] - teraz + ok) < abs(stare[0] - teraz + ok):
+            stare = h[j + 1]
+        dt = teraz - stare[0]
+        if dt < 20:
+            return None
+        return (abs(l) - abs(stare[1])) * ok / dt
+
+    def dobry_trend(self, i):
+        """1: luka zmienia się na moją korzyść, -1: na niekorzyść, 0: stoi albo brak pomiaru."""
+        t = self.trend(i) if i is not None and i != self.ja else None
+        if t is None or abs(t) < .05:
+            return 0
+        return 1 if (t < 0) == (self.hist[i][-1][1] > 0) else -1
+
+    def ile_okr(self):
+        """Ile okrążeń (z ułamkiem) zostało mi do mety, bez formującego; None, gdy sesja bez limitu."""
+        if "_ile" not in self.klatka:
+            self.klatka["_ile"] = self._ile_okr()
+        return self.klatka["_ile"]
+
+    def ile_okr_granice(self):
+        """(najmniej, najwięcej): gdy tempo lekko się zmieni, lider zdąży albo nie zdąży na jeszcze jedno okrążenie."""
+        if "_gran" not in self.klatka:
+            n = self.ile_okr() or 1
+            d, e = self.tor.d, (self.g("DriverInfo") or {}).get("DriverCarEstLapTime") or 90.0
+            lid = max((i for i in self.kierowcy() if i in d), key=lambda i: d[i], default=self.ja)
+            a = self.niepewnosc(self.rowne(self.tempo.get(lid, ()), self.kierowcy().get(lid, {}).get("CarClassEstLapTime") or e), n)
+            b = self.niepewnosc(self.rowne(self.czasy, e), n)
+            w = [self._ile_okr(x * a, y * b) for x in (-1, 0, 1) for y in (-1, 0, 1)]
+            self.klatka["_gran"] = (None, None) if None in w else (min(w), max(w))
+        return self.klatka["_gran"]
+
+    def przed_startem(self):
+        return self.wyscig() and self.g("SessionState", 4) in (irsdk.SessionState.get_in_car, irsdk.SessionState.warmup, irsdk.SessionState.parade_laps)
+
+    def _ile_okr(self, el=0.0, em=0.0):
+        pct = max(0, self.g("LapDistPct", 0))
+        n, t = self.g("SessionLapsRemainEx", 32767), self.g("SessionTimeRemain", 604800)
+        sc, d = self.wyscig(), self.tor.d
+        moje = self.sr_okr() * (1 + em)
+        if sc and self.g("SessionState", 0) >= irsdk.SessionState.checkered:
+            return 1 - pct
+        if self.przed_startem():
+            # Zegar pokazuje teraz czas do startu, więc długość wyścigu bierzemy z opisu sesji
+            s = self.opis_sesji()
+            n, t = (float(m[0]) if (m := re.findall(r"[\d.]+", str(s.get(k) or ""))) else None for k in ("SessionLaps", "SessionTime"))
+            lid = min((x for i in self.kierowcy() if (x := self.kierowcy()[i].get("CarClassEstLapTime"))), default=moje)
+            lid = min(lid, moje) * (1 + el) if len({self.kierowcy()[i].get("CarClassID") for i in self.kierowcy()}) > 1 else moje
+            w = ([n * lid] if n else []) + ([(math.floor(t / lid) + 2) * lid] if t and t < 600000 else [])
+            return math.ceil(min(w) / moje - 1e-6) if w else None
+        # O końcu decyduje lider całego wyścigu, a ja kończę przy następnym przejeździe mety
+        lid = max((i for i in self.kierowcy() if i in d), key=lambda i: d[i], default=None) if sc else None
+        tl, pl = (self.czas_auta(lid) * (1 + el), d[lid] % 1) if lid is not None and lid != self.ja else (moje, pct)
+        w = []
+        if 0 <= n < 32000:
+            w.append(max(0, n - pl) * tl)
+        if t < 600000 and (t >= 0 or sc):
+            # Po zerze na zegarze lider dostaje białą flagę przy najbliższym przejeździe mety, a szachownicę okrążenie później
+            if t > 0 or lid is None:
+                self.pop.pop("zero", None)
+            elif self.pop.get("zero") is None or self.pop["zero"][0] != lid:
+                self.pop["zero"] = (lid, math.floor(d[lid]))
+            biala = not sc or t <= 0 and lid is not None and math.floor(d[lid]) > self.pop["zero"][1]  # poza wyścigiem: tylko bieżące okrążenie
+            w.append((math.floor(max(0, t) / tl + pl) + (1 if biala else 2) - pl) * tl)
+        if not w:
+            return None
+        return max(0, math.ceil(min(w) / moje + pct - 1e-6) - pct)
+
+    def opis_sesji(self):
+        n = self.g("SessionNum", 0)
+        return next((x for x in (self.g("SessionInfo") or {}).get("Sessions") or [] if x.get("SessionNum", n) == n), {})
+
+    def formujace(self):
+        """(okrążenia, litry), które zostały do zielonej flagi. Litry z poprzednich startów, a gdy ich nie ma, ostrożny szacunek."""
+        if not self.przed_startem():
+            return 0.0, 0.0
+        z = self.pamiec.get(self.auto_klucz) or {}
+        op = (self.g("WeekendInfo") or {}).get("WeekendOptions") or {}
+        ile = z.get("fd") or (0.0 if str(op.get("StandingStart") or 0) == "1" else 1.05)
+        zost = max(0.0, ile - self.form[0])
+        return zost, zost * (z.get("f") or .75 * (self.sr_paliwo() or 0))
+
+    def licz_formujace(self):
+        """Mierzy okrążenie formujące: ile miało drogi i ile zabrało paliwa."""
+        if not self.wyscig() or not self.g("IsOnTrack") or self.ja not in self.tor.d:
+            self.form_st = None
+            return
+        t, st, stan = (self.tor.d[self.ja], self.g("FuelLevel", 0.0)), self.form_st, self.g("SessionState", 0)
+        self.form_st = t
+        if stan in (irsdk.SessionState.get_in_car, irsdk.SessionState.warmup):
+            self.pop["form_od"] = True  # widzieliśmy początek formującego, więc zmierzymy całe
+        if stan == irsdk.SessionState.parade_laps:
+            if st and 0 <= t[0] - st[0] < .2 and t[1] <= st[1] + 1e-4:
+                self.form[0] += t[0] - st[0]
+                self.form[1] += st[1] - t[1]
+        elif stan == irsdk.SessionState.racing and self.form[0] > .25 and not self.form[2]:
+            self.form[2] = True
+            z = self.pamiec.setdefault(self.auto_klucz, {})
+            # Program włączony w trakcie formującego zmierzył tylko jego część: spalanie na okrążenie jest dobre, długość nie
+            z.update(f=self.form[1] / self.form[0], fd=self.form[0] if self.pop.get("form_od") else max(self.form[0], z.get("fd") or 0))
+            self.zapisz_spalanie()
+
+    def sr_paliwo(self):
+        """Litry na okrążenie z ostatnich pełnych okrążeń (do 5), przeliczane co chwilę."""
+        if "_sp" not in self.klatka:
+            razem = sum(x for x, _ in self.kaw)
+            n, o = min(5, int(razem + 1e-6)), self.okr_do_sredniej()
+            # Pełne okrążenia od mety do mety są najpewniejsze: bez wyjazdów z boksu, żółtych flag i formującego
+            self.klatka["_sp"] = (sum(o) / len(o) if len(o) >= 2 else self.zuz(n) if n else self.pam_sp if self.pam_sp else
+                                  sum(f for _, f in self.kaw) / razem if razem >= 0.3 else None)
+        return self.klatka["_sp"]
+
+    def okr_do_sredniej(self):
+        """Osiem ostatnich czystych okrążeń; przygody i jazda na oszczędzaniu z boku normy nie mieszają w średniej."""
+        o = list(self.pal_okr)[-8:]
+        return [x for x in o if .85 < x / statistics.median(o) < 1.15]
+
+    def rezerwa(self, n):
+        """Litry na wahania spalania przez n okrążeń. Przy takim zapasie paliwa powinno zabraknąć rzadziej niż raz na sto prób."""
+        sp, o = self.sr_paliwo(), self.okr_do_sredniej()
+        if not sp or n <= 0:
+            return 0.0
+        k = len(o)
+        # Z kilku okrążeń rozrzut wychodzi za mały, więc im ich mniej, tym ostrożniej
+        odch = max(.006 * sp, statistics.stdev(o)) if k >= 3 else .02 * sp
+        r = {0: 4.5, 1: 4.5, 2: 4.5, 3: 4.5, 4: 3.7, 5: 3.3, 6: 3.1, 7: 2.9}.get(k, 2.8) * odch * (n + n * n / max(1, k)) ** .5
+        return min(r, (.06 * n + .4) * sp)
+
+    def okr_do_zjazdu(self, f=None, pct=None, ile=None):
+        """Ile pełnych okrążeń mogę jeszcze zrobić przed zjazdem: 0 = zjazd na tym okrążeniu, -1 = nie dojadę nawet do boksu
+        z zapasem, None = do mety wystarczy albo nie ma danych. Z zapasem na wahania spalania."""
+        sp = self.sr_paliwo()
+        if not sp:
+            return None
+        f = max(0.0, self.g("FuelLevel", 0) - self.formujace()[1]) if f is None else f
+        pct = (0.0 if self.przed_startem() else max(0, self.g("LapDistPct", 0))) if pct is None else pct
+        ile = self.ile_okr_granice()[1] if ile is None else ile
+        if ile is not None and f >= ile * sp + self.rezerwa(ile):
+            return None
+        n = math.floor(f / sp + pct + 1e-9)
+        while n > 0 and (n - pct) * sp + self.rezerwa(n - pct) > f:  # na styk to za mało: wtedy zjazd okrążenie wcześniej
+            n -= 1
+        return n - 1
+
+    def zuz(self, n):
+        """Średnie spalanie z ostatnich n okrążeń, liczonych od tego miejsca wstecz."""
+        zost, f = n, 0.0
+        for dd, df in reversed(self.kaw):
+            u = min(1, zost / dd)
+            f += df * u
+            zost -= dd * u
+            if zost <= 1e-9:
+                break
+        return f / (n - zost) if n > zost else None
+
+    def licz_paliwo(self):
+        self.licz_formujace()
+        self.licz_tempo()
+        czyste = (self.g("IsOnTrack") and not self.g("OnPitRoad") and not self.przed_startem()
+                  and not self.g("SessionFlags", 0) & ZOLTA and self.ja in self.tor.d)
+        teraz = (self.tor.d[self.ja], self.g("FuelLevel", 0.0)) if czyste else None
+        st, self.pal_stare = self.pal_stare, teraz
+        if not st or not teraz:
+            self.pal_o = None
+            return
+        dd, df = teraz[0] - st[0], st[1] - teraz[1]
+        # Skok w dół większy niż jakiekolwiek spalanie to nie jazda, tylko zmiana auta, reset albo przerwa w danych
+        if not 0 <= dd < 0.2 or df < 0 or df > .4 + 40 * dd:
+            self.pal_o = None
+            return
+        if int(teraz[0]) != int(st[0]):  # meta: zamykamy okrążenie i zaczynamy nowe
+            if self.pal_o and self.pal_o[0] > .97 and self.pal_o[1] > .02:  # bez zużycia paliwa nie ma czego liczyć
+                self.pal_okr.append((self.pal_o[1] + df) / (self.pal_o[0] + dd))
+            self.pal_o = [0.0, 0.0]
+        elif self.pal_o:
+            self.pal_o[0] += dd
+            self.pal_o[1] += df
+        self.kaw_d += dd
+        self.kaw_f += df
+        self.st_d += dd
+        self.st_f += df
+        if self.kaw_d >= 0.01:
+            self.kaw.append((self.kaw_d, self.kaw_f))
+            self.kaw_d = self.kaw_f = 0.0
+            while sum(x for x, _ in self.kaw) - self.kaw[0][0] > 5.02:
+                self.kaw.popleft()
+
+    def pelny_bak(self):
+        d = self.g("DriverInfo") or {}
+        return (d.get("DriverCarFuelMaxLtr") or 0) * (d.get("DriverCarMaxFuelPct") or 1)
+
+    # --- pętla --------------------------------------------------------------
+    def petla(self):
+        while self.dziala:
+            try:
+                if self.polacz():
+                    self.krok()
+                else:
+                    self.stan = {}
+                    self.zespol.pilnuj(False)
+                    self.obsluz_kolejke(False)
+                    time.sleep(1)
+            except Exception as e:  # jedna zła próbka nie może zatrzymać inżyniera
+                if repr(e) != self.pop.get("blad"):
+                    self.pop["blad"] = repr(e)
+                    traceback.print_exc()
+            time.sleep(0.05)
+        self.zespol.pilnuj(False)
+
+    def start(self):
+        threading.Thread(target=self.petla, daemon=True).start()
+        self.kody.start()
+        self.rozgrzej_ai()
+
+    def rozgrzej_ai(self):
+        g = self.ust.get("glos")
+        threading.Thread(target=self.agent.rozgrzej, args=(glos.GLOSY.get(g, "inżynier"), glos.kobieta(g)),
+                         daemon=True).start()
+
+    def obsluz_kolejke(self, polaczony):
+        while True:
+            try:
+                t = self.kolejka.get_nowait()
+            except queue.Empty:
+                return
+            if isinstance(t, tuple) and t[0] == "\0kamera":
+                if polaczony and isinstance(t[1], tuple):  # z Race Control
+                    self.osobno({"inc": lambda: self.kontrola.idz(t[1][1]), "moje": lambda: self.przelacz_kamere(self.ja)}.get(
+                        t[1][0], self.kontrola.na_zywo), nazwa="powtórka")
+                elif polaczony:
+                    self.przelacz_kamere(t[1])
+            elif isinstance(t, tuple):
+                self.odp_ai(*t)
+            elif polaczony:
+                self.wykonaj(t)
+            else:
+                self.mow("Nie widzę iRacing. Wejdź na tor.")
+
+    def krok(self):
+        self.klatka_nowa()
+        teraz = self.zegar()
+        s = (self.g("SessionUniqueID"), self.g("SessionNum"))
+        self.osobno(self.kontrola.prowadz, nazwa="powtórka")
+        if (s[1] or 0) < 0:  # gra przewija powtórkę i nie podaje wtedy danych
+            self.obsluz_kolejke(True)
+            return
+        # Powtórka innej części tej samej sesji (np. skok z listy Race Control) nie kasuje paliwa, stintu ani kar
+        powt = self.sesja and s[0] == self.sesja[0] and (self.kontrola.kopia or self.g("IsReplayPlaying"))
+        if s != self.sesja and not powt:
+            self.reset()
+            self.sesja = s
+            self.wczytaj_czasy()
+            self.kontrola.nowa(s[0])
+        self.licz_tor()
+        self.licz_paliwo()
+        self.osobno(self.licz_sr)
+        self.osobno(self.licz_mape)
+        self.osobno(self.licz_trenera)
+        self.licz_okrazenia()
+        self.licz_stint(teraz)
+        if teraz - self.pop.get("hist", -9) >= 1:
+            self.pop["hist"] = teraz
+            self.wczytaj_spalanie()
+            self.probkuj(teraz)
+            self.osobno(self.licz_rywali)
+        self.obsluz_kolejke(True)
+        if self.sprawdz_pit and teraz >= self.sprawdz_pit[0]:
+            _, wyn = self.sprawdz_pit
+            self.sprawdz_pit = None
+            self.potwierdz(wyn)
+        self.osobno(lambda: self.boks.krok(teraz), nazwa="boks")
+        self.osobno(lambda: self.taktyka.krok(teraz), nazwa="taktyka")
+        self.osobno(lambda: self.kary.krok(teraz), nazwa="kary")
+        self.osobno(lambda: self.obok.krok(teraz), nazwa="spotter")
+        self.osobno(lambda: self.spot.krok(teraz), nazwa="spotter informacje")
+        if self.g("IsOnTrack"):
+            self.automat(teraz)
+            self.osobno(lambda: self.licz_wpadki(teraz), nazwa="wpadki")
+            self.osobno(self.mow_trener)
+        self.osobno(lambda: self.pelna(teraz), nazwa="raport")
+        self.osobno(lambda: self.podpatrz_krok(teraz), nazwa="skok tankowania")
+        if teraz - self.pop.get("stan", -9) >= 0.2:
+            self.pop["stan"] = teraz
+            self.odswiez_stan()
+            self.osobno(self.dane_zespolu)
+            self.osobno(lambda: self.diagnostyka(teraz))
+            self.osobno(lambda: self.zapisz_czasy(teraz))
+        self.osobno(lambda: self.kontrola.krok(self.g("SessionTime", 0)), nazwa="race control")
+        self.osobno(lambda: self.szkody.krok(self.g("SessionTime", 0)), nazwa="uszkodzenia")
+        if self.raz("zmienne", teraz, 3600):
+            self.osobno(lambda: szkody.spis_zmiennych(self.ir))
+
+    def osobno(self, fn, zamiast=None, nazwa=None):
+        """Dodatki (mapa, tabele) nie mogą zatrzymać paliwa, głosu ani pit stopu, gdy zawiodą."""
+        try:
+            return fn()
+        except Exception as e:
+            b = f"{nazwa or fn.__qualname__}: {e!r}"
+            if b not in self.zgloszone:
+                self.zgloszone.add(b)
+                traceback.print_exc()
+            return zamiast
+
+    # --- trener -----------------------------------------------------------------
+    def typ_sesji(self):
+        s, n = (self.g("SessionInfo") or {}).get("Sessions", []), self.g("SessionNum", 0)
+        t = str(s[n].get("SessionType", "")).lower() if n < len(s) else ""
+        return "wyscig" if "race" in t else "kwal" if "qual" in t else "trening"
+
+    def dlugosc_toru(self):
+        m = re.match(r"\s*([\d.]+)\s*(km|mi)?", str((self.g("WeekendInfo") or {}).get("TrackLength") or ""))
+        return float(m[1]) * (1609.34 if m[2] == "mi" else 1000) if m else 0.0
+
+    def licz_trenera(self):
+        """Zbiera okrążenia także przy wyłączonym trenerze, żeby po włączeniu od razu miał wzór."""
+        v, ja, pct = self.g("Speed"), self.ja, self.g("LapDistPct", -1)
+        if v is None or not self.auto_klucz:
+            return
+        # Na mokrym hamuje się inaczej, więc mokry tor ma osobny wzór
+        if self.mokro is None or self.trener.pr is None:
+            self.mokro = self.g("TrackWetness", 0) >= 4
+        self.trener.tor(self.auto_klucz + ("|mokro" if self.mokro else ""), self.dlugosc_toru())
+        inc, pow_, p = self.g("PlayerCarMyIncidentCount", 0), self.g("CarIdxTrackSurface"), self.g("CarIdxLapDistPct")
+        zle = inc > self.pop.get("tr_inc", inc) or bool(pow_ and pow_[ja] == 0)
+        self.pop["tr_inc"] = inc
+        # Auto tuż z przodu albo obok: taki przejazd nic nie mówi o kierowcy
+        blisko = (max(8.0, .9 * v) / self.trener.dl) if self.trener.dl else 0
+        tlok = self.g("CarLeftRight", 0) > 1 or bool(p) and any(
+            i != ja and p[i] >= 0 and 0 < (p[i] - pct) % 1 < blisko for i in self.kierowcy())
+
+        def wej(a, b):
+            x = self.g(a)
+            return self.g(b, 0.0) if x is None else x
+        dobrze = (self.g("IsOnTrack") and not self.g("OnPitRoad") and not self.g("SessionFlags", 0) & ZOLTA
+                  and not self.g("IsReplayPlaying"))
+        self.trener.krok(pct, self.g("SessionTime", self.zegar()), v, wej("ThrottleRaw", "Throttle"), wej("BrakeRaw", "Brake"),
+                         self.g("SteeringWheelAngle", 0.0), bool(self.g("BrakeABSactive")), zle, tlok, dobrze)
+
+    def lider_klasy(self):
+        """Najszybsze auto w klasie według najlepszego okrążenia, gdy jest szybsze ode mnie."""
+        b = self.g("CarIdxBestLapTime") or []
+        w = [(b[i], i) for i in self.klasa() if i != self.ja and i < len(b) and b[i] > 0]
+        return min(w)[1] if w else None
+
+    def licz_rywali(self):
+        if self.trener.zakr and self.ust.get("tr_wzor") == "klasa":
+            for i in self.klasa():
+                if i != self.ja and i in self.tor.d:
+                    if self.g("CarIdxOnPitRoad")[i]:
+                        self.trener.ryw.get(i, {}).update(d=self.tor.d[i])
+                    else:
+                        self.trener.rywal(i, self.tor.d[i], lambda x, i=i: self.tor.kiedy(i, x))
+
+    def mow_trener(self):
+        """Rada co kilka okrążeń, zawsze na prostej i nigdy przy innym aucie."""
+        tr, teraz, u = self.trener, self.zegar(), self.trener.u
+        if not u("trener") or self.poziom() < 2 or not u("tr_" + self.typ_sesji()):
+            tr.nowe, self.tr_czeka = False, None
+            return
+        if tr.nowe:
+            tr.nowe = False
+            if tr.gotowy() and tr.od_rady >= u("tr_co"):
+                r = tr.rada(self.lider_klasy())
+                # Samo "jest dobrze" mówimy raz, a nie co kilka okrążeń
+                if r["wazne"] or r["postep"] or r["dosc"] and not self.pop.get("tr_ok"):
+                    self.pop["tr_ok"] = not r["wazne"]
+                    nr = r["wazne"][0]["k"] if r["wazne"] else None
+                    ton = "postep" if r["postep"] else "dobrze" if nr is None else "powtorka" if nr == self.tr_nr else "rada"
+                    self.tr_nr = nr
+                    self.tr_czeka = {"t": gadka.dopraw(tr.tekst(r), ton, self.ust, glos.kobieta(self.ust.get("glos"))),
+                                     "od": teraz, "ai": False}
+                    self.uloz_rade(self.tr_czeka, tr.fakty(r))
+        if self.g("OnPitRoad") or self.g("CarLeftRight", 0) > 1 or self.g("SessionFlags", 0) & ZOLTA:
+            return
+        pct = self.g("LapDistPct", 0)
+        c = self.tr_czeka
+        if c:
+            if teraz - c["od"] > 1.2 * self.sr_okr():
+                self.tr_czeka = None
+            elif (not c["ai"] or teraz - c["od"] > 10) and self.g("Throttle", 0) > .8 and tr.prosta(pct):
+                self.tr_czeka = None
+                self.ostatnia = c["t"]
+                self.mow_fn(c["t"], False)
+            return
+        if u("tr_przyp") and tr.fokus is not None:
+            d, nr = tr.do_hamowania(pct, tr.fokus), self.g("Lap", 0)
+            if d is not None and 4 < d < 7 and self.pop.get("tr_przyp") != nr:
+                self.pop["tr_przyp"] = nr
+                t = tr.przypomnienie(tr.fokus, self.lider_klasy())
+                if t:
+                    self.mow_fn(t, False)
+
+    def uloz_rade(self, c, fakty):
+        """AI ubiera gotowe fakty w słowa. Gdy zawiedzie albo doda własną liczbę, zostaje zwykły tekst."""
+        if not self.trener.u("tr_ai") or not self.agent.zrodlo(self.ust.get("tr_ai_co")):
+            return
+        c["ai"], g = True, self.ust.get("glos")
+
+        def praca():
+            try:
+                t = self.agent.trener(fakty, glos.GLOSY.get(g, "inżynier"), glos.kobieta(g), self.ust)
+                if t and trener.zgodne(t, fakty):
+                    c["t"] = t
+            except Exception:
+                traceback.print_exc()
+            c["ai"] = False
+        threading.Thread(target=praca, daemon=True).start()
+
+    tr_nr = None
+
+    def licz_wpadki(self, teraz):
+        """Komentarz po własnym błędzie, dopiero gdy znowu jedziesz prosto i nikogo nie ma obok."""
+        inc = self.g("PlayerCarMyIncidentCount", 0)
+        st, self.pop["wp_inc"] = self.pop.get("wp_inc", inc), inc
+        co = {1: "obrot", 2: "poza_tor", 4: "kontakt_sciana", 5: "kontakt_sciana", 7: "kontakt_auto", 8: "kontakt_auto"}.get(
+            self.g("PlayerIncidents", 0) & 0xFF)
+        if inc > st:
+            poza = (self.g("CarIdxTrackSurface") or {self.ja: 3})[self.ja] == 0
+            self.wpadka = (teraz, co or ("poza_tor" if poza and inc - st == 1 else "incydent"))
+        elif co and self.wpadka and teraz - self.wpadka[0] < 1:
+            self.wpadka = (self.wpadka[0], co)
+        if not self.wpadka or teraz - self.wpadka[0] < 4:
+            return
+        if teraz - self.wpadka[0] > 25 or self.poziom() < 2 or not self.trener.u("trener") or not self.trener.u("tr_" + self.typ_sesji()):
+            self.wpadka = None
+        elif (self.g("Throttle", 0) > .8 and self.g("Speed", 0) > 20 and self.g("CarLeftRight", 0) < 2
+              and not self.g("OnPitRoad") and self.trener.prosta(self.g("LapDistPct", 0))):
+            _, co = self.wpadka
+            self.wpadka = None
+            if self.raz("wpadka", teraz, 75):
+                t = gadka.po_wpadce(co, self.ust, glos.kobieta(self.ust.get("glos")))
+                if t:
+                    self.mow_fn(t, False)
+
+    def k_szkody(self, _):
+        g = self.g
+        ob, op = g("PitRepairLeft", 0) or 0, g("PitOptRepairLeft", 0) or 0
+        if ob > .5 or op > .5:
+            return (f"Obowiązkowa naprawa {round(ob)} {odm(round(ob), 'sekunda', 'sekundy', 'sekund')}. " if ob > .5 else "") + (
+                f"Opcjonalna naprawa {round(op)} {odm(round(op), 'sekunda', 'sekundy', 'sekund')}." if op > .5 else "")
+        w = g("EngineWarnings", 0) or 0
+        if w & szkody.OBOW or g("SessionFlags", 0) & F.repair:
+            t = "Auto wymaga obowiązkowej naprawy."
+        elif w & szkody.OPCJA:
+            t = "Auto ma uszkodzenia, naprawa jest opcjonalna."
+        else:
+            return "Gra nie zgłasza nic do naprawy."
+        e = self.szkody.szacunek() if self.szkody.potrzebne() else None
+        return t + (f" Naprawa potrwa zwykle od {round(e[0])} do {round(e[1])} sekund." if e else " Czas naprawy gra poda dopiero na stanowisku.")
+
+    def k_po_postoju(self, _):
+        return self.taktyka.zdanie_po_postoju()
+
+    def k_podciecie(self, _):
+        return self.taktyka.zdanie_podciecie()
+
+    def k_rada_opony(self, _):
+        return self.taktyka.rada_opon()[1]
+
+    def k_zaznacz(self, _):
+        return self.taktyka.zaznacz()
+
+    def k_kara(self, _):
+        return self.kary.opis()
+
+    def k_trener(self, _):
+        tr = self.trener
+        if not tr.gotowy():
+            return tr.widok()["stan"] + ", potem powiem, co poprawić."
+        o = [x for x in tr.oceny(6, self.lider_klasy()) if x["strata"] >= tr.u("tr_prog") and x["powody"]][:3]
+        if not o:
+            return tr.bez_rady({"ile": 6})
+        tr.fokus, tr.ost_strata = o[0]["k"], o[0]["strata"]
+        t = tr.zdanie(o[0])
+        return t + (" Dalej: " + ", ".join(tr.nazwa(x["k"]) for x in o[1:]) + "." if len(o) > 1 else "")
+
+    def k_zakret(self, n):
+        k = self.trener.szukaj(n)
+        if k == -1:
+            x = next(x for x in self.numery.lista if numery.ma_numer(x[2], n))
+            return f"Zakręt {n}" + (f" · {x[3]}" if x[3] else "") + " jedziesz bez hamowania, więc go nie oceniam."
+        if k is None and any(x[2] for x in self.numery.lista):
+            nr = [int(m) for x in self.numery.lista for m in re.findall(r"\d+", x[2])]
+            return f"Na tym torze ostatni zakręt ma numer {max(nr)}."
+        return self.trener.opis_zakretu(-1 if k is None else k, self.lider_klasy()) or self.k_trener(0)
+
+    def k_trener_wl(self, tak):
+        self.ust["trener"] = tak
+        if tak:
+            self.cicho = False
+        return "Trener włączony. Będę mówić, gdzie uciekają sekundy." if tak else "Trener wyłączony."
+
+    def licz_mape(self):
+        w = self.g("WeekendInfo") or {}
+        if w.get("TrackID") is not None:
+            self.mapa.tor(f"{w['TrackID']}", self.dlugosc_toru())
+            il = re.match(r"\d+", str(w.get("TrackNumTurns") or ""))
+            self.numery.ustaw(w.get("TrackName"), int(il[0]) if il else 0, self.dlugosc_toru(), self.mapa.pkt, self.mapa.zakr)
+            if self.numery.wersja != self.num_w:
+                self.num_w = self.numery.wersja
+                self.trener.oficjalne(self.numery)
+                print("tor:", w.get("TrackName"), w["TrackID"], "zakręty w grze:", il and il[0],
+                      "znane:", " ".join(x[2] or x[3] for x in self.numery.lista) or "brak", flush=True)
+        if self.g("VelocityX") is None:
+            return
+
+        def jedna(v):  # iRacing podaje prędkość jako kilka próbek na klatkę; najnowsza jest ostatnia
+            return (v[-1] if v else 0.0) if isinstance(v, (list, tuple)) else v
+        self.mapa.krok(self.g("SessionTime", self.zegar()), self.g("LapDistPct", -1), jedna(self.g("VelocityX")),
+                       jedna(self.g("VelocityY", 0)), jedna(self.g("YawNorth", self.g("Yaw", 0))),
+                       bool(self.g("IsOnTrack")) and not self.g("OnPitRoad"))
+
+    def licz_tor(self):
+        p = self.g("CarIdxLapDistPct")
+        if not p:
+            return
+        obok = {self.sasiad(-1), self.sasiad(1)} - {None}
+        zero = [0] * len(p)
+        z = self.tor.krok(self.g("SessionTime", self.zegar()), self.kierowcy(), self.g("CarIdxLap") or zero, p,
+                          self.g("CarIdxTrackSurface") or zero, self.g("CarIdxOnPitRoad") or zero,
+                          self.wyscig(), self.g("SessionState", 0))
+        self.klatka.pop("_kol", None)
+        if self.ust["auto"] and self.sciganie():
+            for i in z:
+                if i in obok and not self.osobno(lambda: self.taktyka.zjazd_rywala(i, self.zegar()), False, "taktyka"):
+                    self.mow(f"{self.nazwisko(i)} zjechał do boksu.", waga=2)
+
+    def licz_okrazenia(self):
+        nr = self.g("Lap", 0)
+        if self.g("OnPitRoad") or not self.g("IsOnTrack") or self.g("SessionFlags", 0) & ZOLTA:
+            self.okr_brudne = True
+        if nr == self.okr_nr:
+            return
+        if self.okr_nr is not None and nr == self.okr_nr + 1 and not self.okr_brudne:
+            self.pop["nowe_okr"] = True
+        self.okr_brudne = self.okr_nr is None or bool(self.g("OnPitRoad"))
+        self.okr_nr = nr
+
+    # --- endurance ------------------------------------------------------------
+    def wczytaj_spalanie(self):
+        """Spalanie z treningu zostaje na wyścig: pamiętane osobno dla auta i toru."""
+        d, w = self.g("DriverInfo") or {}, self.g("WeekendInfo") or {}
+        auto = next((x.get("CarPath") for x in d.get("Drivers", []) if x["CarIdx"] == self.ja), "")
+        klucz = f"{auto}|{w.get('TrackID', '')}"
+        if klucz != self.auto_klucz:
+            self.auto_klucz = klucz
+            z = self.pamiec.get(klucz) or {}
+            self.pam_sp = z.get("l")
+            self.kaw.clear()
+            self.pal_okr.clear()
+            self.czasy = deque(z.get("t", []), maxlen=8)
+
+    def zapisz_spalanie(self):
+        z = self.pamiec.setdefault(self.auto_klucz, {})
+        z.update(t=list(self.czasy), **({"l": self.sr_paliwo()} if self.sr_paliwo() else {}))
+        try:
+            with open(PLIK, "w", encoding="utf-8") as f:
+                json.dump(self.pamiec, f)
+        except OSError:
+            pass
+
+    def moj_dyst(self):
+        return self.tor.d.get(self.ja, self.g("Lap", 0) + max(0, self.g("LapDistPct", 0)))
+
+    def od(self, start):
+        """Pełne okrążenia przejechane od punktu start."""
+        return max(0, int(self.moj_dyst() - start + 1e-6))
+
+    def licz_stint(self, teraz):
+        if not self.g("IsOnTrack"):
+            self.st_okr = self.aleja_t = self.stoi_t = None
+            self.bylo.pop("aleja", None)
+            return
+        nr, aleja = self.moj_dyst(), bool(self.g("OnPitRoad"))
+        if self.st_okr is None:
+            self.st_okr, self.st_t, self.st_d, self.st_f = nr, teraz, 0.0, 0.0
+            if self.op_okr is None:
+                self.op_okr = nr
+        zm = self.zmiana("aleja", aleja)
+        if zm is not None and aleja:
+            self.aleja_t, self.stal, self.nowe_opony = teraz, 0.0, False
+            if not self.przed_startem():
+                self.pity.append(max(0, self.g("Lap", 0) - 1) + max(0.0, self.g("LapDistPct", 0)))
+            if self.ust["auto_paliwo"] and self.wyscig():
+                self.sam_pit = self.sprawdz_pit is None
+                self.tankuj_auto()
+        if self.aleja_t is not None and self.g("PitstopActive"):
+            if self.stoi_t is None:
+                self.stoi_t = teraz
+            # iRacing odznacza opony po założeniu, więc zapamiętujemy zamówienie
+            self.nowe_opony |= self.g("PitSvFlags", 0) & 15 == 15
+        elif self.stoi_t is not None:
+            self.stal += teraz - self.stoi_t
+            self.stoi_t = None
+        if zm is not None and not aleja and self.aleja_t is not None:
+            if self.stal > 0:
+                if self.ust["auto"]:
+                    self.mow(f"Postój {ul(self.stal)} sekundy, w alei {round(teraz - self.aleja_t)}."
+                             + self.zdanie_starczy(), waga=2)
+                if self.nowe_opony:
+                    self.op_okr = nr
+            self.st_okr, self.st_t, self.st_d, self.st_f, self.aleja_t = nr, teraz, 0.0, 0.0, None
+            self.korekta, self.reczne = 0, False
+
+    def zdanie_starczy(self):
+        sp = self.sr_paliwo()
+        return f" Paliwo na {ul(self.g('FuelLevel', 0) / sp)} okrążenia." if sp else ""
+
+    def tankuj_auto(self):
+        if self.reczne:  # kierowca sam powiedział, ile zatankować: tego nie zmieniamy
+            return
+        br, bak = self.brak_do_mety(), self.pelny_bak()
+        if br is not None and self.korekta:
+            br += math.ceil(self.korekta * self.sr_paliwo())
+        if br is not None and br <= 0:
+            self.k_paliwo_kasuj(None, auto=True)
+        else:
+            self.tankuj_ile(bak if br is None or (bak and br > bak) else br)
+
+    def k_tankuj_lit(self, n):
+        return self.k_tankuj_okr(0, n)
+
+    def k_tankuj_okr(self, n, lit=0):
+        """Tankowanie o n okrążeń (albo litrów) więcej lub mniej niż jest teraz ustawione."""
+        sp, bak = self.sr_paliwo() or 0, self.pelny_bak()
+        if n and not sp:
+            return BRAK_SP
+        if self.g("PitSvFlags", 0) & 0x10:
+            baza = self.g("PitSvFuel", 0)
+        else:
+            baza = self.brak_do_mety()
+            if baza is None:
+                return "Najpierw powiedz, ile zatankować. Potem to zmienię."
+            baza = max(0, min(baza, bak or baza))
+        ile = math.ceil(baza + n * sp + lit - 1e-6)
+        self.korekta += n
+        if lit:
+            self.reczne = True
+        if ile <= 0:
+            self.k_paliwo_kasuj(None, auto=True)
+        elif bak and ile > math.ceil(bak) and n + lit > 0:
+            self.korekta -= n
+            return f"Więcej się nie zmieści, bak ma {litry(round(bak))}."
+        else:
+            self.tankuj_ile(ile)
+
+    def krok_paliwa(self):
+        """O ile zmienia się tankowanie w grze po jednym kliknięciu: z ustawień albo podpatrzone, gdy klikasz."""
+        return self.ust.get("pal_krok") or (self.pamiec.get(self.auto_klucz) or {}).get("k") or .5
+
+    def podpatrz_krok(self, teraz):
+        v = self.g("PitSvFuel")
+        st, self.pit_byl = self.pit_byl, v
+        if v is None or st is None or v == st or self.sprawdz_pit or teraz - self.pop.get("pit_cmd", -99) < 3:
+            return
+        d = round(abs(v - st), 2)
+        stary = (self.pamiec.get(self.auto_klucz) or {}).get("k")
+        # Gra przycina do pojemności baku, więc liczą się tylko równe kroki
+        if d in (.1, .2, .25, .5, 1.0) and abs(v / d - round(v / d)) < .02 and (stary is None or d < stary):
+            self.pamiec.setdefault(self.auto_klucz, {})["k"] = d
+            self.zapisz_spalanie()
+
+    def do_kroku(self, x):
+        """W górę do najbliższej wartości, którą da się ustawić w grze."""
+        k = self.krok_paliwa()
+        return round(math.ceil(x / k - 1e-6) * k, 2)
+
+    def brak_dokladnie(self, dodatek=0.0):
+        """Litry do mety razem z formującym i zapasem, liczone dla większej możliwej liczby okrążeń."""
+        sp, ile = self.sr_paliwo(), self.ile_okr_granice()[1]
+        return None if not sp or ile is None else (ile + self.ust["zapas"] + dodatek) * sp + self.rezerwa(ile) + self.formujace()[1] - self.g("FuelLevel", 0)
+
+    def ile_postojow(self):
+        z = self.zjazdy()
+        return None if z is None else len(z)
+
+    def zjazdy(self):
+        """Ile okrążeń będę miał za sobą na każdym kolejnym zjeździe, gdy za każdym razem tankuję tyle, ile wejdzie."""
+        mn, ile = self.ile_okr_granice()
+        bak = self.pelny_bak()
+        if ile is None or not self.sr_paliwo() or not bak:
+            return None
+        start = self.przed_startem()
+        poz = 0.0 if start else max(0, self.g("Lap", 0) - 1) + max(0.0, self.g("LapDistPct", 0))
+        meta, w = poz + ile, []
+        n = self.okr_do_zjazdu(ile=ile)
+        while n is not None and len(w) < 99:
+            poz = math.floor(poz + 1e-6) + max(0, n) + 1  # zjazd jest na końcu okrążenia
+            if poz >= meta - 1e-6:
+                break
+            w.append(poz)
+            n = self.okr_do_zjazdu(bak, 0.0, meta - poz)
+            if n is not None and n < 0:
+                break  # bak mniejszy niż jedno okrążenie
+        return w
+
+    def k_auto_paliwo(self, tak):
+        self.ust["auto_paliwo"] = tak
+        return ("Dobrze. Przy każdym zjeździe ustawię tankowanie do mety albo do pełna." if tak
+                else "Automatyczne tankowanie wyłączone.")
+
+    def k_spalanie(self, _):
+        sp = self.sr_paliwo()
+        if not sp:
+            return BRAK_SP
+        t = f"Średnie spalanie {ul(sp, 2)} litra na okrążenie"
+        if sum(x for x, _ in self.kaw) >= 1:
+            t += f", ostatnie {ul(self.zuz(1), 2)}"
+        t += "."
+        if self.st_d >= 2:
+            t += f" Średnia stintu {ul(self.st_f / self.st_d, 2)}."
+        return t + self.zdanie_starczy()
+
+    def k_postoje(self, _):
+        n = self.ile_postojow()
+        if n is None:
+            return ("Ta sesja nie ma limitu." if self.sr_paliwo() else
+                    BRAK_SP)
+        if not n:
+            return "Dojedziesz do mety bez tankowania."
+        return (f"Na paliwo {odm(n, 'potrzebny jeszcze', 'potrzebne jeszcze', 'potrzeba jeszcze')} {n} "
+                f"{odm(n, 'postój', 'postoje', 'postojów')}. Pełny bak to około "
+                f"{okr(int(self.pelny_bak() / self.sr_paliwo()))}. " + self.k_kiedy_pit(None))
+
+    def k_stint(self, _):
+        if self.st_okr is None:
+            return "Nie jesteś na torze."
+        n, m = self.od(self.st_okr), round((self.zegar() - self.st_t) / 60)
+        t = f"Stint: {okr(n)}, {m} {odm(m, 'minuta', 'minuty', 'minut')}."
+        w = self.od(self.op_okr)
+        return t + (f" Opony mają {okr(w)}." if w != n else "") + self.zdanie_starczy()
+
+    def k_oszczedzanie(self, _):
+        sp, ile = self.sr_paliwo(), self.ile_okr()
+        if not sp:
+            return BRAK_SP
+        f, pct = self.g("FuelLevel", 0), max(0, self.g("LapDistPct", 0))
+        if ile and f / sp >= ile:
+            return "Nie musisz oszczędzać, paliwa wystarczy do mety."
+        # Jedno okrążenie dłużej w tym stincie
+        dl = math.floor(f / sp + pct) + 1 - pct
+        t = f"Okrążenie dłużej w stincie: spalaj {ul(f / dl, 2)}. Teraz masz {ul(sp, 2)}."
+        if ile:
+            n = math.ceil((ile * sp - f) / self.pelny_bak()) if self.pelny_bak() else 0
+            if n > 0:
+                cel = (f + (n - 1) * self.pelny_bak()) / ile
+                t += (f" Jeden postój mniej: spalaj {ul(cel, 2)}." if cel > 0.85 * sp else
+                      " Uniknięcie postoju jest nierealne.")
+        return t
+
+    def probkuj(self, teraz):
+        if self.pop.get("nowe_okr"):
+            # LapLastLapTime aktualizuje się chwilę po linii mety
+            t = self.g("LapLastLapTime", -1)
+            if t > 0 and t != self.pop.get("ost_czas"):
+                self.czasy.append(t)
+                self.pop["ost_czas"] = t
+                self.pop["nowe_okr"] = False
+                self.zapisz_spalanie()
+        for i in self.kierowcy():
+            if i != self.ja:
+                l, zm = self.luka_zr(i)
+                h = self.hist.setdefault(i, deque(maxlen=700))
+                # Nie porównujemy pomiaru z szacunkiem ani luki sprzed zmiany kolejności
+                if l is None or (h and (h[-1][2] != zm or l * h[-1][1] < 0 or abs(l - h[-1][1]) > 5)):
+                    h.clear()
+                if l is not None:
+                    h.append((teraz, l, zm))
+        if teraz - self.pop.get("pogoda", -99) >= 10:
+            self.pop["pogoda"] = teraz
+            self.pogoda_hist.append((teraz, self.g("Precipitation", 0), self.g("TrackTempCrew", 0)))
+
+    def zjazd(self, i):
+        """(za ile okrążeń zjedzie, rodzaj). Rodzaj: boks, meta, teraz, ok (szacunek),
+        max (nie widzieliśmy początku stintu), brak."""
+        r = self.tor.r.get(i)
+        if r is None or not self.wyscig():
+            return None, "brak"
+        if r.aleja or r.boks_t is not None:
+            return 0, "boks"
+        sp = self.sr_paliwo()
+        moj = self.pelny_bak() / sp if sp and i in self.klasa() else None
+        dl = self.tor.dlugosc_stintu(i, self.klasa(), moj)
+        if not dl:
+            return None, "brak"
+        n, meta = dl - (self.tor.d[i] - r.start), self.ile_okr()
+        if meta is not None and n >= meta:
+            return None, "meta"
+        if n < 1:
+            return 0, "teraz"
+        return round(n), "ok" if r.pewny else "max"
+
+    def skrot_opon(self, i):
+        n = self.tor.na_oponach(i)
+        return "–" if n is None else f"{n}" if self.tor.r[i].pewny else f"{n}+"
+
+    def skrot_zjazdu(self, i):
+        n, k = self.zjazd(i)
+        return {"boks": "boks", "meta": "meta", "teraz": "zaraz", "ok": f"~{n}", "max": f"≤{n}"}.get(k, "–")
+
+    def kolejnosc_klasy(self, kl):
+        """Jak kolejnosc(), ale dla dowolnej klasy."""
+        klasy = self.g("CarIdxClass") or {}
+        poz = self.g("CarIdxClassPosition") or []
+        k = [i for i in self.kierowcy() if not klasy or klasy[i] == kl]
+        if self.sciganie():
+            return self.na_zywo(k)
+        z = [i for i in k if i < len(poz) and poz[i] > 0]
+        return sorted(z, key=lambda i: poz[i]) + [i for i in k if i not in z]
+
+    def licz_sr(self):
+        """Safety Rating zależy od przejechanych zakrętów, więc sumujemy drogę, bez holowania i stania w boksie."""
+        st, inc, p = self.g("SessionState", 0), self.g("PlayerCarMyIncidentCount", 0), self.g("LapDistPct", -1)
+        if self.wyscig() and st < 4:
+            self.sr_d, self.sr_baza = 0.0, inc
+        elif self.sr_baza is None:  # nowa część sesji albo program włączony w jej trakcie
+            self.sr_baza = 0 if self.wyscig() or not self.g("SessionNum", 0) else inc
+            if not (self.g("WeekendInfo") or {}).get("TeamRacing"):
+                self.sr_d = float(max(0, self.g("LapCompleted", 0)))
+        if not self.g("IsOnTrack") or p < 0 or self.g("PlayerTrackSurface", 3) in (-1, 1) or st not in (4, 5):
+            self.sr_pct = None
+            return
+        d = 0 if self.sr_pct is None else (p - self.sr_pct) % 1
+        self.sr_pct = p
+        if d < .1:
+            self.sr_d += d
+
+    def zmiana_sr(self, i):
+        """Tekst zmiany SR albo "". Cudze incydenty gra odkrywa dopiero, gdy wyniki są oficjalne."""
+        w, d = self.g("WeekendInfo") or {}, self.kierowcy().get(i, {})
+        zakr, poz = w.get("TrackNumTurns") or 0, int(d.get("LicLevel") or 0)
+        if self.wyscig() and self.g("SessionState", 0) < 4 or w.get("Official", 1) == 0 or not zakr or poz < 1:
+            return ""
+        s_, n = (self.g("SessionInfo") or {}).get("Sessions") or [], self.g("SessionNum", 0)
+        waga = ocena.waga(str(s_[n].get("SessionType", "")) if n < len(s_) else "")
+        if i == self.ja:
+            okr, inc = self.sr_d, max(0, self.g("PlayerCarMyIncidentCount", 0) - (self.sr_baza or 0))
+        else:
+            r = self.tabela().get(i)
+            if w.get("TeamRacing") or not r or self.g("SessionNum", 0) not in getattr(self.ir, "_oficjalne", ()):
+                return ""
+            okr, inc = r.get("LapsComplete", 0), r.get("Incidents", 0)
+        x = round(ocena.zmiana(poz, (d.get("LicSubLevel") or 0) / 100, okr * zakr * waga, inc * waga), 2)
+        return ("−" if x < 0 else "+") + ul(abs(x), 2)
+
+    def zmiany_ir(self, kol):
+        """Szacowana zmiana iRatingu, gdyby wyścig skończył się w tej kolejności (znany wzór społeczności)."""
+        ir = {i: int(self.kierowcy()[i].get("IRating") or 0) for i in kol}
+        if len(kol) < 2 or min(ir.values()) <= 0:
+            return {}
+        n, br = len(kol), 1600 / math.log(2)
+        klucz = tuple(sorted(ir.items()))
+        pam = self.pop.setdefault("ir", {})
+        ocz = pam.get(klucz)
+        if ocz is None:  # oczekiwany wynik zależy tylko od iRatingów, nie od kolejności, więc liczymy go raz
+            e = {i: math.exp(-ir[i] / br) for i in kol}
+
+            def szansa(a, b):
+                x, y = (1 - e[a]) * e[b], (1 - e[b]) * e[a]
+                return x / (x + y)
+            if len(pam) > 30:
+                pam.clear()
+            ocz = pam[klucz] = {i: sum(szansa(i, j) for j in kol) - .5 for i in kol}
+        return {i: round((n - m - ocz[i] - (n / 2 - m) / 100) * 200 / n) for m, i in enumerate(kol, 1)}
+
+    def sof(self, kol):
+        ir = [int(self.kierowcy()[i].get("IRating") or 0) for i in kol]
+        ir = [x for x in ir if x > 0]
+        br = 1600 / math.log(2)
+        return round(br * math.log(len(ir) / sum(math.exp(-x / br) for x in ir))) if ir else 0
+
+    def opona(self, i):
+        """"sucha", "mokra" albo "", gdy gra nie podaje opon auta.
+        Numery mieszanek znaczą co innego w każdej klasie, a nazwy gra daje tylko dla mojego auta."""
+        t = self.g("CarIdxTireCompound")
+        if not t or t[i] < 0:
+            return ""
+        kier, kl = self.kierowcy(), self.g("CarIdxClass")
+        nazwa = str(kier.get(i, {}).get("CarClassShortName") or "")
+        moja = i == self.ja or bool(kl) and kl[i] == kl[self.ja]
+        if moja:
+            nazwy = {x.get("TireIndex"): str(x.get("TireCompoundType") or "").lower() for x in (self.g("DriverInfo") or {}).get("DriverTires") or []}
+            if nazwy.get(t[i]):
+                mokre = sorted(k for k, n in nazwy.items() if "wet" in n or "rain" in n)
+                self.zapamietaj_opony(nazwa, mokre=mokre)  # przyda się, gdy pojadę w innej klasie
+                return "mokra" if t[i] in mokre else "sucha"
+        if not self.g("WeatherDeclaredWet"):  # bez ogłoszonej mokrej sesji deszczówki są zabronione
+            self.zapamietaj_opony(nazwa, sucha=t[i])
+            return "sucha"
+        z = self.pamiec.get("_opony", {}).get(nazwa) or {}
+        if z.get("mokre"):
+            return "mokra" if t[i] in z["mokre"] else "sucha"
+        return "sucha" if t[i] == 0 or t[i] in z.get("suche", ()) else "mokra"
+
+    def zapamietaj_opony(self, klasa, mokre=None, sucha=None):
+        if not klasa:
+            return
+        z = self.pamiec.setdefault("_opony", {}).setdefault(klasa, {})
+        if mokre and z.get("mokre") != mokre:
+            z["mokre"] = mokre
+        elif sucha is not None and sucha not in z.get("suche", ()):
+            z["suche"] = sorted({*z.get("suche", ()), sucha})
+        else:
+            return
+        self.zapisz_spalanie()
+
+    def wiersz(self, i, n, kol, zm, rekord):
+        """Komplet danych jednego auta do tabel."""
+        d, sc, ja = self.kierowcy()[i], self.sciganie(), i == self.ja
+        naj, ost = self.g("CarIdxBestLapTime"), self.g("CarIdxLastLapTime")
+
+        def rozn(a, b):
+            if sc and a in self.tor.d and b in self.tor.d:
+                r, v = self.odstep(a, b)
+                return f"{v} okr." if r == "okr" else ul(v)
+            return ul(naj[a] - naj[b], 2) if not sc and naj and naj[a] > 0 and naj[b] > 0 else "–"
+
+        def cz(t):
+            return f"{int(t // 60)}:{t % 60:06.3f}".replace(".", ",") if t and t > 0 else "–"
+
+        def kolor(v, dom):
+            try:
+                v = int(str(v), 0)
+            except ValueError:
+                return dom
+            return f"#{v & 0xFFFFFF:06x}"
+
+        def kol_czasu(t, ostatni):
+            """Fioletowy: najszybsze okrążenie klasy w sesji, zielony: własny rekord na ostatnim kółku."""
+            if not t or t[i] <= 0:
+                return ""
+            return "fiolet" if rekord and abs(t[i] - rekord) < 5e-4 else \
+                "zielony" if ostatni and naj and abs(t[i] - naj[i]) < 5e-4 else ""
+        ir, lic = int(d.get("IRating") or 0), str(d.get("LicString") or "")
+        st = self.od(self.op_okr) if ja and self.op_okr is not None else self.tor.na_oponach(i)
+        pelne = " ".join(str(d.get("UserName") or "").split())
+        p = self.g("CarIdxLapDistPct") or {}
+
+        def postoj(co):
+            s, trwa = self.tor.w_boksie(i, co)
+            return ("" if s is None else ul(s) if s < 99.95 else f"{int(s // 60)}:{int(s % 60):02d}" if s < 3600 else "1 h+"), trwa
+        (t_al, al_trwa), (t_bo, bo_trwa) = postoj("aleja"), postoj("boks")
+        return {
+            "ikony": self.ikony(i), "kamera": self.g("CamCarIdx", -1) == i and self.moge_kamere(), "t_aleja": t_al, "aleja_trwa": al_trwa, "t_boks": t_bo, "boks_trwa": bo_trwa,
+            "i": i, "ja": ja, "poz": str(n) if n else "", "nr": str(d.get("CarNumber") or "").strip('"'),
+            "kier": self.nazwisko(i), "pelne": pelne, "lic": lic.replace(".", ",").replace(" ", " ")[:6],
+            "lic_kolor": LICENCJE.get(lic.strip()[:1].upper()) or kolor(d.get("LicColor"), "#4b5563"), "ir": ul(ir / 1000) + "k" if ir > 0 else "–", "ir_p": str(ir) if ir > 0 else "",
+            "zm": f"{zm[i]:+d}".replace("-", "−") if i in zm else "–",
+            "zm_sr": self.osobno(lambda: self.zmiana_sr(i), "", "zmiana SR"),
+            "gap": "–" if not n else "lider" if n == 1 else rozn(i, kol[0]),
+            "int": "" if n == 1 else rozn(i, kol[n - 2]) if n else "–",
+            "ost": cz(ost[i] if ost else 0), "naj": cz(naj[i] if naj else 0),
+            "rekord": bool(naj and naj[i] > 0 and naj[i] == rekord),
+            "ost_kolor": kol_czasu(ost, True), "naj_kolor": kol_czasu(naj, False), "luka_trend": self.dobry_trend(i),
+            "okr": str(max(0, (self.g("CarIdxLap") or {i: 0})[i]) or max(0, int(self.tabela().get(i, {}).get("LapsComplete") or 0), (self.g("CarIdxLapCompleted") or {i: 0})[i])),
+            "stint": "–" if st is None else f"{st}" if ja or self.tor.r[i].pewny else f"{st}+",
+            "opona": self.opona(i), "zjazd": "ty" if ja else self.skrot_zjazdu(i),
+            "klasa_kolor": kolor(d.get("CarClassColor"), "#9aa1ae"), "boks": bool((self.g("CarIdxOnPitRoad") or {i: 0})[i]),
+            "pct": p[i] if p else -1, "luka": "", "okr_roznica": 0}
+
+    def moge_kamere(self):
+        """Kamerę można zmieniać w powtórce albo gdy nie siedzę w aucie."""
+        return bool(self.g("IsReplayPlaying")) or not self.g("IsOnTrack")
+
+    def kamera(self, i):
+        """Wołane z okna: przełącza powtórkę na auto i."""
+        self.kolejka.put(("\0kamera", i))
+
+    def ogladaj(self, i):
+        """Kliknięte auto: Wyniki i Relative pokazują jego okolicę, dopóki nie wrócisz do siebie."""
+        self.ogl, self.ogl_t = None if i == self.ja else i, time.monotonic()
+
+    def cel(self):
+        """Auto, wokół którego układają się Wyniki i Relative."""
+        if not self.moge_kamere():
+            self.ogl = self.kam_byla = None
+            return self.ja
+        cam = self.g("CamCarIdx", -1)
+        zmiana, self.kam_byla = self.kam_byla not in (None, cam), cam  # zatrzymana powtórka też się liczy
+        if cam == (self.ja if self.ogl is None else self.ogl):
+            self.ogl_t = -99  # kamera doszła do klikniętego auta, od teraz prowadzi ona
+        elif (self.kontrola.skacze is None and time.monotonic() - self.ogl_t > 5 and cam in self.kierowcy()
+              and (self.ogl is not None or zmiana or self.g("IsReplayPlaying"))):
+            self.ogl = None if cam == self.ja else cam  # auto zmienione w samej grze
+        if self.ogl not in self.kierowcy():
+            self.ogl = None
+        return self.ja if self.ogl is None else self.ogl
+
+    def przelacz_kamere(self, i):
+        if self.moge_kamere():
+            self.ogladaj(i)
+            # Wczytany plik powtórki nie ma transmisji na żywo, jego koniec to po prostu koniec nagrania
+            if self.kontrola.plik():
+                self.kamera_chase(i)
+            else:
+                self.kontrola.na_zywo(i)
+
+    def kamera_chase(self, i):
+        nr = str(self.kierowcy().get(i, {}).get("CarNumber") or "").strip('"')
+        if nr:
+            self.ir.cam_switch_num(nr, self.grupa_chase(), 0)
+
+    def spotuje(self):
+        """Nie jadę, a nasze auto jest na torze: prowadzi je kolega z zespołu. Także zwykły widz."""
+        if self.g("IsOnTrack"):
+            return False
+        d = next((d for d in (self.g("DriverInfo") or {}).get("Drivers", []) if d.get("CarIdx") == self.ja), {})
+        pow_ = self.g("CarIdxTrackSurface")
+        return bool(d.get("IsSpectator")) or bool(pow_ and pow_[self.ja] != -1)
+
+    def grupa_chase(self):
+        """Numer grupy kamer Chase: różni się między torami, więc bierzemy go z gry."""
+        gr = {str(x.get("GroupName") or "").strip().lower(): x.get("GroupNum")
+              for x in (self.g("CameraInfo") or {}).get("Groups") or []}
+        return gr.get("chase") or next((n for k, n in gr.items() if "chase" in k and n), None) or self.g("CamGroupNumber", 1) or 1
+
+    def ikony(self, i):
+        """Co dzieje się z autem, od najważniejszego: flagi gry, wypadek, boks."""
+        f, w = (self.g("CarIdxSessionFlags") or {i: 0})[i], []
+        for bit, n in ((F.disqualify, "dsq"), (F.repair, "naprawa"), (F.black, "czarna"), (F.furled, "zwin")):
+            if f & bit:
+                w.append(n)
+        pow_, al = (self.g("CarIdxTrackSurface") or {i: 3})[i], bool((self.g("CarIdxOnPitRoad") or {i: 0})[i])
+        if pow_ == 1:
+            w.append("stanowisko")
+        elif al:
+            w.append("boks")
+        elif self.wypadek(i, f, pow_):
+            w.append("wypadek")
+        kol = ("dsq", "naprawa", "czarna", "zwin", "wypadek", "stanowisko", "boks")
+        return sorted(w, key=kol.index)
+
+    def wypadek(self, i, f, pow_):
+        """Auto stoi albo toczy się na torze lub poza nim. Pokazujemy jeszcze 3 sekundy po ruszeniu."""
+        t = self.g("SessionTime", 0)
+        v, dl = self.tor.predkosc(i), self.dlugosc_toru()
+        if pow_ in (0, 3) and self.g("SessionState", 0) == irsdk.SessionState.racing and v is not None and dl:
+            # Na starcie stojącym wszyscy stoją, więc liczą się dopiero auta, które już jechały
+            if v * dl > 20:
+                self.jechal.add(i)
+            elif v * dl < 8 and i in self.jechal:
+                od = self.stoi.setdefault(i, t)
+                if t - od >= 1 or f & (F.yellow | F.yellow_waving):
+                    self.wyp[i] = t
+            if v * dl >= 8:
+                self.stoi.pop(i, None)
+        else:
+            self.stoi.pop(i, None)
+        return 0 <= t - self.wyp.get(i, -99) < 3
+
+    def w_wyniki(self):
+        """Klasy od najszybszej, każda z pełną tabelą."""
+        klasy, kier = self.g("CarIdxClass") or {}, self.kierowcy()
+        if self.ja not in kier:
+            return []
+        gr = {}
+        for i in kier:
+            gr.setdefault(klasy[i] if klasy else 0, []).append(i)
+        moja, w, c = klasy[self.ja] if klasy else 0, [], self.cel()
+        for kl in sorted(gr, key=lambda k: min(kier[i].get("CarClassEstLapTime") or 999 for i in gr[k])):
+            kol = self.kolejnosc_klasy(kl)
+            if not kol:
+                continue
+            naj = self.g("CarIdxBestLapTime")
+            # Poza wyścigiem liczą się tylko auta z czasem, bo reszta nie ma jeszcze miejsca w kolejności
+            lic = kol if self.wyscig() else [i for i in kol if naj and naj[i] > 0]
+            zm = self.zmiany_ir(lic) if (self.g("SessionState", 0) >= 4 or not self.wyscig()) and (self.g("WeekendInfo") or {}).get("Official", 1) != 0 else {}
+            rek = min((naj[i] for i in kol if naj[i] > 0), default=None) if naj else None
+            poz = self.g("CarIdxClassPosition") or []
+            wr = [self.wiersz(i, n + 1 if self.sciganie() or (i < len(poz) and poz[i] > 0) else 0, kol, zm, rek)
+                  for n, i in enumerate(kol)]
+            for r in wr:
+                r["cel"] = r["i"] == c != self.ja
+            w.append({"moja": kl == moja, "sof": self.sof(kol), "wiersze": wr, "kolor": wr[0]["klasa_kolor"],
+                      "nazwa": str(kier[kol[0]].get("CarClassShortName") or "Klasa")})
+        return w
+
+    def w_relative(self, wyniki, ile):
+        """Auta najbliżej ciebie na torze, bez względu na klasę i pozycję."""
+        wszyscy, c = {r["i"]: r for k in wyniki for r in k["wiersze"]}, self.cel()
+        if c not in wszyscy:
+            return []
+        pow_ = self.g("CarIdxTrackSurface") or {}
+        obok = []
+        for i, r in wszyscy.items():
+            l = 0.0 if i == c else self.luka(i, c)
+            if l is None or (pow_ and pow_[i] == -1 and i != c):
+                continue
+            r = dict(r, srodek=i == c, luka=ul(abs(l)) if l == 0 else ("+" if l > 0 else "−") + ul(abs(l)))
+            if self.sciganie() and i in self.tor.d and c in self.tor.d:
+                # Różnica okrążeń: w wyścigu jest dalej/bliżej niż wynikałoby z miejsca na torze
+                p = self.g("CarIdxLapDistPct")
+                dp = (p[i] - p[c] + .5) % 1 - .5
+                r["okr_roznica"] = round(self.tor.d[i] - self.tor.d[c] - dp)
+            obok.append((l, i, r))
+        przod = sorted((x for x in obok if x[0] > 0), key=lambda x: x[0])[:ile]
+        tyl = sorted((x for x in obok if x[0] < 0), key=lambda x: -x[0])[:ile]
+        return [x[2] for x in reversed(przod)] + [x[2] for x in obok if x[1] == c] + [x[2] for x in tyl]
+
+    def w_mapa(self, wyniki):
+        try:
+            sekt = [float(x["SectorStartPct"]) for x in (self.g("SplitTimeInfo") or {}).get("Sectors", [])]
+        except (KeyError, TypeError, ValueError):
+            sekt = []
+        auta = [{"i": r["i"], "pct": r["pct"], "ja": r["ja"], "boks": r["boks"], "kolor": r["klasa_kolor"], "poz": r["poz"], "nr": r["nr"], "ikony": r["ikony"]}
+                for k in wyniki for r in k["wiersze"] if r["pct"] >= 0]
+        return {"pkt": self.mapa.pkt, "postep": self.mapa.postep, "sektory": sekt, "auta": sorted(auta, key=lambda a: a["ja"]),
+                "zakrety": self.zakrety_mapy()}
+
+    def zakrety_mapy(self):
+        """(miejsce, napis, czy to zakręt, nad którym pracuje trener)."""
+        tr, n = self.trener, self.numery
+        f = tr.zakr[tr.fokus]["s"] / tr.n if tr.fokus is not None and tr.u("trener") else None
+        if not any(x[2] for x in n.lista):
+            return [(z["s"] / tr.n, "" if n.lista else f"{k + 1}", f == z["s"] / tr.n) for k, z in enumerate(tr.zakr)
+                    if not n.lista or f == z["s"] / tr.n]
+        x = n.znajdz(f) if f is not None else None
+        return [(n.szczyt.get(nr, (a + b) / 2), nr, x is not None and x[0] == a) for a, b, nr, _ in n.lista if nr]
+
+    def w_trener(self):
+        return dict(self.trener.widok(self.lider_klasy()), wl=bool(self.trener.u("trener")))
+
+    def sesja_opis(self):
+        t, n = self.limit_sesji()
+        typ = {"wyscig": "Wyścig", "kwal": "Kwalifikacje"}.get(self.typ_sesji(), "Trening")
+        return typ, (f"{int(t // 3600)}:{int(t % 3600 // 60):02d}:{int(t % 60):02d}" if 0 <= t < 600000 else
+                     f"{n} okr." if 0 <= n < 32000 else "bez limitu")
+
+    def w_naglowek(self):
+        return " · ".join(self.sesja_opis()), f"Incydenty {self.g('PlayerCarMyIncidentCount', 0)}"
+
+    def w_czasy(self):
+        """Ostatnie i najlepsze okrążenie oraz różnica na żywo."""
+        ost, naj = self.g("LapLastLapTime", -1), self.g("LapBestLapTime", -1)
+        rek = min((t for i in self.klasa() for t in [(self.g("CarIdxBestLapTime") or {i: -1})[i]] if t > 0), default=None)
+        k = "fiolet" if rek and abs(ost - rek) < 5e-4 else "zielony" if ost > 0 and abs(ost - naj) < 5e-4 else ""
+        return {"ost_okr": ost if ost > 0 else None, "naj_okr": naj if naj > 0 else None, "ost_kolor": k,
+                "naj_kolor": "fiolet" if rek and abs(naj - rek) < 5e-4 else "",
+                "delta": self.g("LapDeltaToBestLap") if self.g("LapDeltaToBestLap_OK") else None}
+
+    def w_info(self):
+        """Pola na belki okienek: klucz z info.POLA -> wartość i kolor."""
+        g, w = self.g, self.g("WeekendInfo") or {}
+        typ, zost = self.sesja_opis()
+
+        def cz(t):
+            return f"{int(t // 60)}:{t % 60:06.3f}".replace(".", ",") if t and t > 0 else ""
+        mokr, p = g("TrackWetness", 0), g("Precipitation", 0)
+        inc, (pr, _, lim) = self.kary.incydenty(), self.kary.progi()
+        c, sp = self.w_czasy(), self.sr_paliwo()
+        kl = self.klasa()
+        tod = g("SessionTimeOfDay")
+        fl = {"zielona": ("Zielona", "zielony"), "zolta": ("Żółta", "zolty"), "niebieska": ("Niebieska", "niebieski"),
+              "biala": ("Ostatnie okr.", ""), "szachownica": ("Meta", ""), "czarna": ("Czarna", "czerwony"),
+              "czerwona": ("Czerwona", "czerwony")}.get(self.kolor_flagi(), ("", ""))
+        s, n = (g("SessionInfo") or {}).get("Sessions", []), g("SessionNum", 0)
+        guma = str(s[n].get("SessionTrackRubberState") or "").lower() if n < len(s) else ""
+        guma = next((b for a, b in (("clean", "czysty"), ("slight", "lekka"), ("low", "mała"), ("moderately high", "spora"), ("moderately low", "mała"),
+                                    ("moderate", "średnia"), ("high", "duża"), ("extensive", "bardzo duża"), ("maximum", "pełna"), ("carry", "z poprzedniej"))
+                     if a in guma), "")
+        v = {"sesja": (typ, ""), "zostalo": (zost, ""), "irl": (time.strftime("%H:%M"), ""),
+             "gra": (f"{int(tod // 3600) % 24:02d}:{int(tod % 3600 // 60):02d}" if tod is not None and tod >= 0 else "", ""),
+             "tor_t": (f"{g('TrackTempCrew', g('TrackTemp', 0)):.0f}°", ""), "pow_t": (f"{g('AirTemp', 0):.0f}°", ""),
+             "stan_toru": ({1: "Sucho", 2: "Prawie sucho", 3: "Wilgotno"}.get(mokr, "Mokro" if mokr in (4, 5) else "Bardzo mokro" if mokr > 5 else ""),
+                           "" if mokr < 2 else "zolty" if mokr < 4 else "niebieski"),
+             "mokra": ("Mokra sesja", "niebieski") if g("WeatherDeclaredWet") else ("Sucha sesja", ""),
+             "deszcz": (f"{p * 100:.0f}%" if p > .01 else "nie", "niebieski" if p > .01 else ""),
+             "wilg": (f"{g('RelativeHumidity', 0) * 100:.0f}%", ""), "wiatr": (f"{g('WindVel', 0) * 3.6:.0f} km/h", ""),
+             "niebo": ({0: "Bezchmurnie", 1: "Małe chmury", 2: "Duże chmury", 3: "Pochmurno"}.get(g("Skies"), ""), ""),
+             "guma": (guma, ""), "tor": (str(w.get("TrackDisplayShortName") or w.get("TrackDisplayName") or ""), ""),
+             "okr": (str(max(0, g("Lap", 0))), ""), "poz": (f"{self.moja_poz()}/{len(kl)}" if self.moja_poz() else "", ""),
+             "sof": (str(self.sof(kl) or ""), ""), "auta": (str(len(kl)), ""),
+             "inc": (f"{inc}" + (f"/{lim or pr}" if lim or pr else "x"),
+                     "" if not (lim or pr) else "czerwony" if inc >= .85 * min(x for x in (lim, pr) if x) else "zolty" if inc >= .6 * min(x for x in (lim, pr) if x) else ""),
+             "flaga": fl, "paliwo": (f"{ul(g('FuelLevel', 0) / sp)} okr." if sp else "", ""),
+             "ost": (cz(c["ost_okr"]), {"fiolet": "fioletowy"}.get(c["ost_kolor"], c["ost_kolor"])),
+             "naj": (cz(c["naj_okr"]), {"fiolet": "fioletowy"}.get(c["naj_kolor"], "")),
+             "delta": (f"{c['delta']:+.2f}".replace(".", ",").replace("-", "−"), "zielony" if c["delta"] < 0 else "czerwony") if c["delta"] is not None else ("", ""),
+             "stint": (str(self.od(self.st_okr)) if self.st_okr is not None else "", ""),
+             "pit_limit": (f"{self.boks.limit() * 3.6:.0f} km/h" if self.boks.limit() else "", "")}
+        return {k: {"v": a, "k": b} for k, (a, b) in v.items()}
+
+    def kolor_flagi(self):
+        f = self.g("SessionFlags", 0)
+        for bit, n in ((F.disqualify | F.black | F.repair, "czarna"), (F.red, "czerwona"), (F.checkered, "szachownica"),
+                       (ZOLTA, "zolta"), (F.blue, "niebieska"), (F.white, "biala")):
+            if f & bit:
+                return n
+        return "zielona" if self.sciganie() else ""
+
+    def w_strategia(self):
+        """Wiersze zakładki Strategia: (opis, wartość)."""
+        sp, f = self.sr_paliwo(), self.g("FuelLevel", 0)
+        pct = max(0, self.g("LapDistPct", 0))
+        w = [("Średnie spalanie", f"{ul(sp, 2)} L" if sp else "liczę"),
+             ("Ostatnie okrążenie", f"{ul(self.zuz(1), 2)} L" if sum(x for x, _ in self.kaw) >= 1 else "–")]
+        if sp:
+            zap, br, n = f / sp, self.brak_do_mety(), self.ile_postojow()
+            za = self.okr_do_zjazdu()
+            w += [("Paliwo starczy na", f"{ul(zap)} okr."),
+                  ("Zjazd najpóźniej", "nie trzeba" if za is None else
+                   "teraz" if za <= 0 else f"za {za} okr."),
+                  ("Do mety brakuje", "–" if br is None else f"{max(0, br)} L"),
+                  ("Postoje do mety", "–" if n is None else str(n)),
+                  ("Okr. dłużej, gdy spalisz", f"{ul(f / (math.floor(zap + pct) + 1 - pct), 2)} L")]
+        if self.st_okr is not None:
+            w += [("Stint", f"{self.od(self.st_okr)} okr. · {round((self.zegar() - self.st_t) / 60)} min"),
+                  ("Twoje opony", f"{self.od(self.op_okr)} okr.")]
+        return w + (self.osobno(self.taktyka.wiersze, []) if self.wyscig() else [])
+
+    def w_paliwo_g(self):
+        """Kalkulator paliwa: zużycie, ile dolać, do którego okrążenia starczy i jak oszczędzać, żeby pojechać dalej."""
+        bak_teraz, sp, pct = self.g("FuelLevel", 0), self.sr_paliwo(), max(0, self.g("LapDistPct", 0))
+        mn, ile = self.ile_okr_granice()  # liczymy dla większej możliwej liczby okrążeń
+        bak, zap, okr, o = self.pelny_bak(), self.ust["zapas"], max(0, self.g("Lap", 0)), self.pal_okr
+        fo, fl = self.formujace()
+        if self.przed_startem():  # wyścig zaczyna się od zielonej flagi z tym, co zostanie po formującym
+            okr, pct = 1, 0.0
+        f, prz = max(0.0, bak_teraz - fl), max(0, okr - 1) + pct
+        w = {"paliwo": bak_teraz, "bak": bak, "ile": ile, "okr": okr, "razem": None if ile is None else prz + ile, "razem_od": None if mn is None else prz + mn,
+             "czas": self.sesja_opis()[1], "postoje": self.ile_postojow(), "ost": o[-1] if o else None, "krok": self.krok_paliwa(), "rezerwa": self.rezerwa(ile or 0) + zap * (sp or 0),
+             "stinty": self.zjazdy(), "pity": list(self.pity), "gdzie": prz,
+             "form": [fo, fl, bool((self.pamiec.get(self.auto_klucz) or {}).get("f"))] if fo > 0 else None,
+             "starczy": f / sp if sp else None, "dolej": None, "wiecej": None, "zjazd": None, "zasieg": [], "prognoza": None, "wiersze": []}
+        for n, x in (("Ostatnie", w["ost"]), ("Średnie", sp), ("Największe", max(o) if o else None)):
+            w["wiersze"].append([n, x] + ([None] * 3 if not x else [f / x, None, None] if ile is None else
+                                          [f / x, self.do_kroku(max(0.0, (ile + zap) * x - f)), f - ile * x]))
+        if not sp:
+            return w
+        if ile is not None:
+            gora = math.floor((bak or 1e9) / w["krok"] + 1e-6) * w["krok"]
+            w["dolej"], w["wiecej"] = (min(self.do_kroku(max(0.0, self.brak_dokladnie(x))), gora) for x in (0, 1))
+        n = math.floor(f / sp + pct + 1e-9)  # tyle razy przejadę jeszcze linię mety
+        zj = self.okr_do_zjazdu(f, pct, ile)
+        if zj is not None:
+            n = zj + 1
+            w["zjazd"] = max(okr, okr + zj)  # nie okrążenie, które już minęło
+        for k in (1, 2, 3):
+            if ile is not None and n + k - pct > ile + .01:
+                break
+            w["zasieg"].append([okr + n - 1 + k, k, f / (n + k - pct)])
+        p = self.pal_o
+        w["prognoza"] = p[1] + sp * max(0.0, 1 - p[0]) if p and p[0] > .03 else sp
+        return w
+
+    def w_pogoda(self):
+        wi = self.k_wiatr(0)[6:-1].split(", ")
+        return [("Tor", f"{self.g('TrackTempCrew', 0):.0f}°"), ("Powietrze", f"{self.g('AirTemp', 0):.0f}°"),
+                ("Stan toru", MOKRO.get(self.g("TrackWetness", 0), "–")),
+                ("Deszcz", f"{self.g('Precipitation', 0) * 100:.0f}%" if self.g("Precipitation", 0) > .01 else "nie pada"),
+                ("Opony deszczowe", "dozwolone" if self.g("WeatherDeclaredWet") else "niedozwolone"),
+                ("Wiatr", f"{wi[0]}"), ("Siła wiatru", f"{round(self.g('WindVel', 0) * 3.6)} km/h"),
+                ("Wilgotność", f"{self.g('RelativeHumidity', 0) * 100:.0f}%"),
+                ("Flaga", self.k_flaga(0)[:-1].split(",")[0].replace("Tor jest czysty", "brak")),
+                ("Incydenty", str(self.g("PlayerCarMyIncidentCount", 0)))]
+
+    def w_pogoda_g(self):
+        """Okienko pogody jak w grze i pomiary co 10 minut czasu w grze."""
+        g, i = self.g, self.w_info()
+        mokr = g("TrackWetness", 0)
+        tod = g("SessionTimeOfDay")
+        tod = self.zegar() if tod is None or tod < 0 else tod
+        q = {"t": i["gra"]["v"].lstrip("0").replace("::", ":") if i["gra"]["v"][:2] != "00" else i["gra"]["v"], "niebo": g("Skies", 0), "temp": g("AirTemp", 0),
+             "deszcz": g("Precipitation", 0), "wilg": g("RelativeHumidity", 0), "wiatr": g("WindVel", 0) * 3.6, "skad": g("WindDir", 0)}
+        kl = (g("SessionUniqueID"), g("SessionNum"))
+        if kl != self.pog_kl:
+            self.pog_kl, self.pog = kl, []
+        nr = int(tod // 600)
+        if not self.pog or self.pog[-1][0] != nr:
+            self.pog = self.pog[-7:] + [(nr, q)]
+        # Ostatnia kolumna to zawsze stan na teraz
+        return {"pow": f"{q['temp']:.0f} °C", "tor": f"{g('TrackTempCrew', 0):.0f} °C", "guma": i["guma"]["v"], "stan": i["stan_toru"]["v"],
+                "mokro": mokr > 3, "hist": [x for _, x in self.pog[:-1]] + [q]}
+
+    def w_opony_g(self):
+        """Opony z ostatniego postoju: gra odświeża te liczby tylko w boksie."""
+        def trzy(k, r):
+            v = [self.g(k + r + x) for x in "LMR"]
+            return v if all(x is not None for x in v) else None
+        return {"okr": self.od(self.op_okr) if self.op_okr is not None else None,
+                "kola": [{"temp": trzy(k, "tempC"), "zuz": trzy(k, "wear"), "cis": self.g(k + "coldPressure")} for k in ("LF", "RF", "LR", "RR")]}
+
+    def w_pit_plan(self):
+        f = self.g("PitSvFlags", 0)
+        return {"cis": [self.g("PitSv" + k + "P") for k in ("LF", "RF", "LR", "RR")], "zrywka": bool(f & 0x20), "naprawa": bool(f & 0x40),
+                "naprawy": self.g("FastRepairAvailable")}
+
+    def odswiez_stan(self):
+        sp, ile = self.sr_paliwo(), self.ile_okr()
+
+        def obok(i):
+            if i is None:
+                return None
+            if self.sciganie():
+                para = (self.ja, i) if self.dystans(i) >= self.dystans(self.ja) else (i, self.ja)
+                r, v = self.odstep(*para)
+                l = f"{v} okr." if r == "okr" else ul(v)
+            else:
+                v = self.luka(i)
+                l = ul(abs(v)) if v is not None else "–"
+            z = self.skrot_zjazdu(i)
+            z = {"boks": "w boksie", "meta": "jedzie do mety", "zaraz": "zaraz zjedzie", "–": ""}.get(z, f"zjazd {z}")
+            return self.nazwisko(i), l, f"opony {self.skrot_opon(i)}" + (f" · {z}" if z else "")
+        wyn = self.osobno(self.w_wyniki, [])
+        rel = 80  # wszyscy; ile widać, decyduje okienko, bo listę można przewijać
+        przod, tyl = obok(self.sasiad(-1)), obok(self.sasiad(1))
+        self.stan = {
+            "pozycja": self.moja_poz(), "paliwo": self.g("FuelLevel", 0.0),
+            "na_okr": sp, "postoje": self.ile_postojow(),
+            "stint": self.od(self.st_okr) if self.st_okr is not None else None,
+            "starczy": self.g("FuelLevel", 0.0) / sp if sp else None, "do_konca": ile,
+            "opony_pit": self.g("PitSvFlags", 0) & 15,
+            "tankowanie": self.g("PitSvFuel", 0) if self.g("PitSvFlags", 0) & 0x10 else None,
+            "przod": przod, "tyl": tyl, "spotuje": self.osobno(self.spotuje, False),
+            "kontrola": self.osobno(lambda: self.kontrola.widok(self.g("SessionTime", 0), wyn, (przod, tyl)), {}), "wyniki": wyn, "relative": self.osobno(lambda: self.w_relative(wyn, rel), []),
+            "mapa": self.osobno(lambda: self.w_mapa(wyn), {}), "naglowek": self.osobno(self.w_naglowek, ("", "")), "trener": self.osobno(self.w_trener, {}), "na_torze": bool(self.g("IsOnTrack")), "ratingi": (self.g("WeekendInfo") or {}).get("Official", 1) != 0,
+            "strategia": self.osobno(self.w_strategia, []), "paliwo_g": self.osobno(self.w_paliwo_g, {}), "pogoda": self.osobno(self.w_pogoda, []),
+            "pogoda_g": self.osobno(self.w_pogoda_g, {}), "opony_g": self.osobno(self.w_opony_g, {}), "pit_plan": self.osobno(self.w_pit_plan, {}), "szkody": self.osobno(self.szkody.widok, {}),
+            "przod_trend": self.dobry_trend(self.sasiad(-1)), "tyl_trend": self.dobry_trend(self.sasiad(1)),
+            **self.osobno(self.w_czasy, {}), "flaga": self.kolor_flagi(), "replay": self.moge_kamere(), "kara": self.osobno(self.kary.widok), "pit": self.osobno(lambda: self.boks.widok(self.zegar()), nazwa="pit"),
+            "info": self.osobno(self.w_info, {}), "sesja": self.sesja_opis(),
+            "bak": self.pelny_bak(), "tor": self.g("TrackTempCrew", 0), "deszcz": self.g("Precipitation", 0)}
+
+    def dane_zespolu(self):
+        """Kierowca wysyła paliwo i opony, a reszta zespołu widzi je zamiast swoich pustych danych."""
+        z, s = self.zespol, self.stan
+        pokoj = (self.g("WeekendInfo") or {}).get("SubSessionID") or 0
+        z.pilnuj(bool(pokoj))  # demo i jazda bez serwera nie mają zespołu
+        if not z.wl:
+            return
+        if self.g("IsOnTrack"):
+            z.wyslij({"pokoj": pokoj, "auto": self.ja, "kto": self.nazwisko(self.ja), **{k: s.get(k) for k in druzyna.POLA}})
+            return
+        d = z.odebrane(pokoj, self.ja)
+        if d:
+            s.update({k: d[k] for k in druzyna.POLA if k in d}, kolega={"kto": str(d.get("kto") or "")[:30]}, paliwo_g=d.get("paliwo_g") or {})
+
+    # --- komunikaty automatyczne ----------------------------------------------
+    def zmiana(self, klucz, v):
+        stare = self.bylo.get(klucz, v)
+        self.bylo[klucz] = v
+        return stare if stare != v else None
+
+    def raz(self, klucz, teraz, co_ile):
+        if teraz - self.pop.get(klucz, -1e9) < co_ile:
+            return False
+        self.pop[klucz] = teraz
+        return True
+
+    def raport(self, nr):
+        """Pełna rozmowność: co powiedzieć po okrążeniu. Czasu nie powtarzamy po spotterze."""
+        w, ost, naj = [], self.g("LapLastLapTime", -1), self.g("LapBestLapTime", -1)
+        sp = self.ust.get("spotter") and self.spot.u("sp_okr")
+        if ost > 0 and not (sp and self.spot.u("sp_okrcz")):
+            if naj <= 0 or ost - naj >= .05:
+                w.append(f"{czas(ost)}" + (f", {ul(ost - naj)} od najlepszego." if naj > 0 else "."))
+            elif not sp:
+                w.append(f"{czas(ost)}, twoje najlepsze.")
+        if self.sciganie():
+            if nr % 5 == 3:
+                w.append(self.k_rywal_opony(None))
+            else:
+                i = self.sasiad(-1 if nr % 2 else 1)
+                if i is not None:
+                    w.append(self.opis(i, "Z przodu" if nr % 2 else "Z tyłu"))
+        elif self.moja_poz() and ost > 0:
+            w.append(f"Pozycja {self.moja_poz()}.")
+        f = self.sr_paliwo()
+        if nr % 5 == 0 and f:
+            zj = self.okr_do_zjazdu()
+            w.append(f"Paliwa na {okr(int(self.g('FuelLevel', 0) / f))}" + (f", zjazd najpóźniej za {okr(zj)}." if zj and zj > 0 else "."))
+        t = self.g("TrackTempCrew", 0)
+        if abs(t - self.pop.setdefault("tor_t", t)) >= 3:
+            w.append(f"Tor ma teraz {round(t)} {odm(round(t), 'stopień', 'stopnie', 'stopni')}.")
+            self.pop["tor_t"] = t
+        return " ".join(w)
+
+    def pelna(self, teraz):
+        nr = self.g("LapCompleted", 0)
+        if self.zmiana("pelna", nr) is not None and nr > 0:
+            self.pop["pelna_t"] = teraz
+        t = self.pop.get("pelna_t")
+        if t is None or teraz - t < 4:  # gra podaje czas okrążenia chwilę po linii
+            return
+        if teraz - t > 25 or not self.g("IsOnTrack") or self.g("IsReplayPlaying"):
+            self.pop["pelna_t"] = None
+        elif self.poziom() > 2 and self.g("CarLeftRight", 0) < 2 and not self.g("OnPitRoad") and not self.g("SessionFlags", 0) & ZOLTA:
+            self.pop["pelna_t"] = None
+            x = self.raport(nr)
+            if x:
+                self.mow(x, waga=3)
+
+    def automat(self, teraz):
+        clr = self.g("CarLeftRight", 0)
+        obok = clr > 1
+        fl = self.g("SessionFlags", 0)
+        zolta, biala, niebieska = bool(fl & ZOLTA), bool(fl & F.white), bool(fl & F.blue)
+        zz, zb, zn = self.zmiana("z", zolta), self.zmiana("b", biala), self.zmiana("n", niebieska)
+        mk = self.zmiana("mokro", self.g("TrackWetness", 0))
+        dek = self.zmiana("dek", bool(self.g("WeatherDeclaredWet", False)))
+        pad = self.g("Precipitation", 0) > 0.01
+        zp = self.zmiana("pada", pad)
+        poz = self.moja_poz()
+        if not self.ust["auto"]:
+            self.bylo["poz"] = poz
+            return
+        sp_fl = self.ust.get("spotter") and self.spot.u("sp_flagi")  # wtedy flagi zapowiada spotter
+        if zz is not None and zolta and not sp_fl:
+            self.mow("Żółta flaga, uważaj.", True, waga=1)
+        if zb is not None and biala and not sp_fl:
+            self.mow("Ostatnie okrążenie.", waga=1)
+        if zn is not None and niebieska and not sp_fl and self.raz("nieb", teraz, 20):
+            self.mow("Niebieska flaga, szybszy z tyłu.", waga=2)
+        if zp is not None and self.raz("dz", teraz, 60):
+            self.mow("Zaczyna padać." if pad else "Przestało padać.", waga=1)
+        if mk is not None and mk > 0 and self.g("TrackWetness", 0) in MOKRO:
+            self.mow(f"Tor jest teraz {MOKRO[self.g('TrackWetness')]}.", waga=2)
+        if dek is not None and self.g("WeatherDeclaredWet"):
+            self.mow("Ogłoszono mokry tor, opony deszczowe są dozwolone.", waga=1)
+        if not self.wyscig() or self.g("SessionState") != irsdk.SessionState.racing:
+            self.bylo["poz"] = poz
+            return
+        # Pozycję podajemy dopiero, gdy utrzyma się 5 s
+        if poz > 0 and not obok:
+            if poz != self.pop.get("poz_k"):
+                self.pop["poz_k"], self.pop["poz_t"] = poz, teraz
+            elif teraz - self.pop["poz_t"] >= 5 and self.zmiana("poz", poz) is not None:
+                self.mow(f"Jesteś na pozycji {poz}.", waga=2)
+        sp, ile = self.sr_paliwo(), self.ile_okr()
+        if sp and ile and not self.g("OnPitRoad"):
+            zapas = self.g("FuelLevel", 0) / sp
+            zj, nr = self.okr_do_zjazdu(), self.g("Lap", 0)  # None, gdy paliwa wystarczy do mety razem z rezerwą
+            if zj is not None:
+                if zj <= 1:  # raz na okrążenie: najpierw zapowiedź, potem zjazd
+                    if self.pop.get("zj_nr") != (nr, zj <= 0):
+                        self.pop["zj_nr"], self.pop["pal3"] = (nr, zj <= 0), teraz
+                        self.mow("Zjedź na tym okrążeniu, na następne nie wystarczy paliwa." if zj <= 0 else "Zjazd po paliwo na następnym okrążeniu.", zj <= 0, waga=1)
+                elif zapas < 3.5 and self.raz("pal3", teraz, 600):
+                    self.mow("Paliwa zostało na około trzy okrążenia.", waga=1)
+        if obok or zolta or self.g("OnPitRoad"):
+            return
+        p = self.sasiad(-1)
+        l = self.luka(p) if p is not None else None
+        if l is not None and 0 < l < 1.0 and not self.g("CarIdxOnPitRoad")[p] and abs(self.dystans(p) - self.dystans(self.ja)) < 0.5:
+            if self.raz(f"atak{p}", teraz, 180):
+                self.mow(f"{self.nazwisko(p)} w zasięgu, {ul(l)} sekundy.", waga=2)
+        if self.ust.get("spotter") and self.spot.u("sp_klasy"):
+            return
+        kier = self.kierowcy()
+        moj = kier.get(self.ja, {}).get("CarClassEstLapTime") or 0
+        for i, d in kier.items():
+            e = d.get("CarClassEstLapTime") or 0
+            if i != self.ja and e and moj and e < moj * 0.98:
+                l = self.luka(i)
+                if l is not None and -2.0 < l < 0 and not self.g("CarIdxOnPitRoad")[i] \
+                        and self.raz(f"kl{i}", teraz, 120):
+                    self.mow(f"Szybsza klasa z tyłu, {ul(-l)} sekundy.", waga=2)
+                    break
+
+    # --- komendy -----------------------------------------------------------
+    def wykonaj(self, tekst):
+        if self.czeka:  # AI zaproponowało zmianę w pit stopie i czeka na zgodę
+            (do, lista), self.czeka = self.czeka, None
+            s = komendy.norm(tekst).split()
+            if self.zegar() < do and s and s[0] in ("tak", "dawaj", "dobra", "jasne", "okej", "ok", "zrob", "potwierdzam"):
+                for k in lista:
+                    self.wykonaj_jedna(k)
+                return
+            if s and s[0] == "nie" and len(s) <= 2:
+                self.mow_fn("Okej, zostawiam jak jest.", False)
+                return
+        cz = komendy.rozdziel(tekst)
+        znane = all(komendy.rozpoznaj(t)[0] for t in cz)
+        if self.agent.zrodlo() and not (znane and komendy.pewne(tekst)):
+            self.spytaj_ai(tekst)
+            return
+        for t in cz:
+            self.wykonaj_jedna(t)
+
+    def dane_ai(self):
+        """Wszystko, co AI wolno wiedzieć o wyścigu, jako zwykły tekst."""
+        w = [self.k_pozycja(0), self.k_do_konca(0), self.k_interwaly(0), self.k_rywal_opony(None),
+             self.k_rywal_zjazd(None), self.k_wyprzedzanie(0), self.k_ostatnie(0), self.k_tempo(0),
+             self.k_incydenty(0), self.k_stan_opon(0), self.k_kiedy_pit(0), self.k_oszczedzanie(0), self.k_stan_pit(0),
+             self.osobno(self.taktyka.zdanie_po_postoju, ""), self.osobno(self.taktyka.zdanie_podciecie, "")]
+        w += [f"{a}: {b}" for a, b in self.w_strategia() + self.w_pogoda()]
+        w.append("Kary: " + self.kary.opis())
+        if self.trener.gotowy():
+            w.append("Analiza jazdy, od największej straty:")
+            w += [self.trener.zdanie(x) for x in self.osobno(lambda: self.trener.oceny(6, self.lider_klasy()), []) if x["powody"]][:6]
+        return "\n".join(x for x in w if x)
+
+    def spytaj_ai(self, tekst):
+        if self.mysli:
+            return
+        self.mysli = True
+        dane, g = self.dane_ai(), self.ust.get("glos")
+
+        def praca():
+            try:
+                w = self.agent.zapytaj(tekst, dane, glos.GLOSY.get(g, "inżynier"), glos.kobieta(g))
+            except Exception:
+                traceback.print_exc()
+                w = {"blad": "błąd"}
+            self.kolejka.put((tekst, w))
+        threading.Thread(target=praca, daemon=True).start()
+
+    def odp_ai(self, tekst, w):
+        self.mysli = False
+        if "blad" in w:  # bez AI próbujemy zwykłych reguł
+            for t in komendy.rozdziel(tekst):
+                self.wykonaj_jedna(t)
+            return
+        dozw = {komendy.rozpoznaj(k)[0] for k in ai.PIT}
+        lista = [k for k in w["komendy"] if komendy.rozpoznaj(k)[0] in dozw]
+        if w["mow"]:
+            self.ostatnia = w["mow"]
+            self.mow_fn(w["mow"], False)
+        if lista and w["pytanie"]:
+            self.czeka = (self.zegar() + 25, lista)
+        elif lista:
+            for k in lista:
+                self.wykonaj_jedna(k)
+        elif not w["mow"]:
+            self.mow_fn(styl.ustyluj("Nie zrozumiałem. Powtórz.", glos.kobieta(self.ust.get("glos"))), False)
+
+    def wykonaj_jedna(self, tekst):
+        k, p = komendy.rozpoznaj(tekst)
+        if k is None:
+            self.mow_fn(styl.ustyluj("Nie zrozumiałem. Powtórz.", glos.kobieta(self.ust.get("glos"))), False)
+            return
+        if k == "powtorz":
+            self.mow(self.ostatnia or "Nic jeszcze nie mówiłem.")
+            return
+        odp = self.osobno(lambda: getattr(self, "k_" + k)(p), BLAD, "komenda " + k)
+        if odp is BLAD:
+            self.mow("Nie mam teraz tych danych.")
+        elif odp:
+            self.mow(odp)
+
+    def pit(self, *lista, sprawdz=None):
+        """Wysyła polecenia do iRacing i po chwili odczytuje, co naprawdę ustawił."""
+        if not self.g("IsOnTrack"):
+            self.mow("Pit stop mogę ustawić tylko, gdy siedzisz w aucie.")
+            return
+        self.pop["pit_cmd"] = self.zegar()
+        for cmd, par in lista:
+            self.ir.pit_command(cmd, par)
+        # Komendy łączone potwierdzamy razem
+        stare = self.sprawdz_pit[1] if self.sprawdz_pit else []
+        self.sprawdz_pit = (self.zegar() + 0.8, stare + [sprawdz])
+
+    def potwierdz(self, sprawdz):
+        self.klatka_nowa()
+        waga, self.sam_pit = int(self.sam_pit), False  # tankowanie ustawione bez pytania to nie odpowiedź
+        if not all(f() for f in sprawdz if f):
+            self.mow("iRacing nie przyjął tej zmiany. " + self.k_stan_pit(None), waga=waga)
+        else:
+            self.mow("Przyjąłem. " + self.k_stan_pit(None), waga=waga)
+
+    def flaga_pit(self, bit, ma=True):
+        return lambda: bool(self.g("PitSvFlags", 0) & bit) == ma
+
+    def k_stan_pit(self, _):
+        f, w = self.g("PitSvFlags", 0), []
+        if f & 0x10:
+            v = self.g("PitSvFuel", 0)
+            w.append(f"tankowanie {litry(round(v)) if abs(v - round(v)) < .05 else ul(v) + ' litra'}")
+        o = f & 15
+        grupy = {15: "wszystkie opony", 5: "lewe opony", 10: "prawe opony", 3: "przednie opony",
+                 12: "tylne opony"}
+        if o:
+            w.append(grupy.get(o) or "opony: " + ", ".join(n for n, _, b in OPONY.values() if o & b))
+            typ = next((str(x.get("TireCompoundType", "")).lower() for x in
+                        (self.g("DriverInfo") or {}).get("DriverTires") or []
+                        if x.get("TireIndex") == self.g("PitSvTireCompound")), "")
+            if "wet" in typ:
+                w[-1] += " deszczowe"
+        if f & 0x20:
+            w.append("szyba")
+        if f & 0x40:
+            w.append("szybka naprawa")
+        return "W pit stopie: " + ", ".join(w) + "." if w else "Pit stop jest pusty."
+
+    def brak_do_mety(self):
+        """Ile litrów dolać, żeby dojechać (z zapasem); None = za mało danych."""
+        br = self.brak_dokladnie()  # polecenia z programu gra przyjmuje tylko w pełnych litrach
+        return None if br is None else math.ceil(br - 1e-6)
+
+    def k_tankuj(self, p):
+        if p is None:
+            return "Ile litrów? Powiedz na przykład: zatankuj czterdzieści litrów."
+        bak, co = self.pelny_bak(), p
+        if p == "pelny":
+            # iRacing sam przycina do pojemności baku podczas tankowania
+            p = math.ceil(bak) if bak else 200
+        elif p == "koniec":
+            p = self.brak_do_mety()
+            if p is None:
+                return "Ta sesja nie ma limitu." if self.sr_paliwo() else BRAK_SP
+            if p <= 0:
+                return "Paliwa wystarczy do mety, nie trzeba tankować."
+            if bak and p > bak:
+                self.mow(f"Do mety brakuje {litry(p)}, to więcej niż bak. Jeden postój nie wystarczy.")
+                p = math.ceil(bak)
+        self.korekta = 0
+        self.reczne = co != "koniec"  # "do mety" to to samo, co liczy automat
+        self.tankuj_ile(p)
+
+    def tankuj_ile(self, p):
+        # Parametr 0 oznacza w iRacing "zostaw poprzednią ilość", więc minimum 1
+        bak = self.pelny_bak()
+        p = max(1, min(math.ceil(p), math.ceil(bak) if bak else 999))  # gra i tak nie przyjmie więcej, niż mieści bak
+        self.pit((PC.fuel, p), sprawdz=lambda: self.g("PitSvFlags", 0) & 0x10
+                 and abs(self.g("PitSvFuel", 0) - p) < 1.5)
+
+    def k_paliwo_kasuj(self, _, auto=False):
+        if not auto:
+            self.korekta = 0
+            self.reczne = True  # "nie tankuj": automat nie może tego cofnąć przy wjeździe
+        self.pit((PC.clear_fuel, 0), sprawdz=self.flaga_pit(0x10, False))
+
+    def tylko_strony(self):
+        """Niektóre auta (np. owalowe) mają w iRacing wybór tylko całej strony albo kompletu."""
+        if any(self.g(v) is not None for v in ("dpLFTireChange", "dpRFTireChange", "dpLRTireChange", "dpRRTireChange")):
+            return None
+        if self.g("dpLTireChange") is not None or self.g("dpRTireChange") is not None:
+            return "stronę"
+        return "komplet" if self.g("dpTireChange") is not None else None
+
+    def k_opony_usun(self, lista):
+        f = self.g("PitSvFlags", 0) & 15
+        self.k_opony([o for o in OPONY if f & OPONY[o][2] and o not in lista])
+
+    def k_opony(self, lista, czysc=True):
+        tyl = self.tylko_strony()
+        f = set(lista) | ({o for o in OPONY if self.g("PitSvFlags", 0) & OPONY[o][2]} if not czysc else set())
+        if tyl and len(f) not in (0, 4) and not (tyl == "stronę" and f in ({"lf", "lr"}, {"rf", "rr"})):
+            self.mow("W tym aucie iRacing pozwala zmienić tylko " +
+                     ("całą lewą albo prawą stronę, albo komplet." if tyl == "stronę" else "komplet opon."))
+            return
+        bity = sum(OPONY[o][2] for o in lista)
+        self.pit(*([(PC.clear_tires, 0)] if czysc else []), *[(OPONY[o][1], 0) for o in lista],
+                 sprawdz=lambda: (self.g("PitSvFlags", 0) & 15) == bity if czysc else
+                 (self.g("PitSvFlags", 0) & bity) == bity)
+
+    def k_opony_dodaj(self, lista):
+        self.k_opony(lista, czysc=False)
+
+    def k_mieszanka(self, typ):
+        opony = (self.g("DriverInfo") or {}).get("DriverTires") or []
+        mokra = [o["TireIndex"] for o in opony if "wet" in str(o.get("TireCompoundType", "")).lower()]
+        sucha = [o["TireIndex"] for o in opony if o.get("TireIndex") not in mokra]
+        wyb = mokra if typ == "wet" else sucha
+        if not wyb:
+            return "To auto nie ma tu opon deszczowych." if typ == "wet" else \
+                "Nie widzę listy opon dla tego auta."
+        self.pit((PC.tc, wyb[0]), *[(OPONY[o][1], 0) for o in OPONY],
+                 sprawdz=lambda: self.g("PitSvTireCompound", wyb[0]) == wyb[0]
+                 and self.g("PitSvFlags", 0) & 15 == 15)
+
+    def k_szyba(self, tak):
+        self.pit((PC.ws if tak else PC.clear_ws, 0), sprawdz=self.flaga_pit(0x20, tak))
+
+    def k_naprawa(self, tak):
+        self.pit((PC.fr if tak else PC.clear_fr, 0), sprawdz=self.flaga_pit(0x40, tak))
+
+    def k_pit_kasuj(self, _):
+        self.pit((PC.clear, 0), sprawdz=lambda: not self.g("PitSvFlags", 0) & 0x7F)
+
+    def k_kiedy_pit(self, _):
+        sp, ile = self.sr_paliwo(), self.ile_okr()
+        if not sp:
+            return BRAK_SP
+        zap = self.g("FuelLevel", 0) / sp
+        n = self.okr_do_zjazdu()
+        if n is None:
+            return f"Paliwa wystarczy do mety, zapas {ul(zap - ile)} okrążenia." if ile is not None else BRAK_SP
+        kon = "Zjedź na tym okrążeniu." if n <= 0 else f"Zjedź najpóźniej za {okr(n)}."
+        d = self.brak_do_mety()
+        return kon + (f" Teraz do mety brakuje {litry(d)}." if d and d > 0 else "")
+
+    def k_ile_paliwa(self, _):
+        f, sp, ile = self.g("FuelLevel", 0), self.sr_paliwo(), self.ile_okr()
+        t = f"Paliwo {ul(f)} litra."
+        if not sp:
+            return t + " Jeszcze liczę zużycie."
+        t += f" Zużycie {ul(sp, 2)} na okrążenie, starczy na {ul(f / sp)} okrążenia."
+        if ile is not None:
+            br = self.brak_do_mety()
+            t += f" Do mety brakuje {litry(br)} z zapasem." if br > 0 else " Do mety wystarczy."
+        return t
+
+    def limit_sesji(self):
+        """(sekundy, okrążenia) do końca. Przed startem zegar odlicza do zielonej flagi, więc długość bierzemy z opisu sesji."""
+        t, n = self.g("SessionTimeRemain", 604800), self.g("SessionLapsRemainEx", 32767)
+        if self.przed_startem():
+            s = self.opis_sesji()
+            n_, t_ = (float(m[0]) if (m := re.findall(r"[\d.]+", str(s.get(k) or ""))) else None for k in ("SessionLaps", "SessionTime"))
+            t, n = (t_ if t_ else 604800), (int(n_) if n_ else 32767)
+        elif self.wyscig() and t < 0:
+            t = 0.0  # zegar wyścigu po zerze: ostatnie okrążenia, a nie sesja bez limitu
+        return t, n
+
+    def k_do_konca(self, _):
+        t, n = self.limit_sesji()
+        w = []
+        if 0 <= t < 600000:
+            m = round(t / 60)
+            w.append(f"{m} {odm(m, 'minuta', 'minuty', 'minut')}")
+        if 0 <= n < 32000:
+            w.append(okr(n))
+        elif w and self.ile_okr() is not None:
+            w.append(f"około {okr(math.ceil(self.ile_okr()))}")
+        return "Do końca: " + ", ".join(w) + "." if w else "Ta sesja nie ma limitu."
+
+    def k_pozycja(self, _):
+        p = self.moja_poz()
+        if not p:
+            return "Nie masz jeszcze pozycji."
+        kl = self.g("CarIdxClass")
+        t = f"Pozycja {p} na {len(self.klasa())}"
+        if self.sciganie() and kl and len({kl[i] for i in self.kierowcy()}) > 1:
+            d = self.tor.d
+            o = sorted((i for i in self.kierowcy() if i in d), key=lambda i: -d[i]).index(self.ja) + 1
+            return t + f" w klasie, {o} ogólnie."
+        return t + "."
+
+    def opis(self, i, gdzie):
+        kto = f"{gdzie} {self.nazwisko(i)}"
+        if not self.sciganie():
+            naj = self.g("CarIdxBestLapTime")
+            if naj and naj[i] > 0 and naj[self.ja] > 0:
+                r = naj[self.ja] - naj[i]
+                return f"{kto}, najlepszy czas {'szybszy' if r >= 0 else 'wolniejszy'} o {ul(abs(r), 2)} sekundy."
+            return kto + "."
+        if self.g("CarIdxOnPitRoad")[i]:
+            return kto + ", jest w alei serwisowej."
+        if self.g("CarIdxLapDistPct")[i] < 0:
+            return kto + ", nie ma go na torze."
+        przed = self.dystans(i) >= self.dystans(self.ja)
+        r, v = self.odstep(*((self.ja, i) if przed else (i, self.ja)))
+        if r == "okr":
+            return f"{kto}, {okr(v)} różnicy."
+        t, l = f"{kto}, {ul(v)} sekundy.", self.luka(i)
+        # Trend ma sens tylko, gdy auto jest też fizycznie po tej stronie na torze
+        tr = self.trend(i) if l is not None and (l > 0) == przed else None
+        if tr is not None and abs(tr) >= 0.1:
+            t += (f" Zbliżasz się {ul(-tr)} na okrążenie." if tr < 0 else f" Odjeżdża {ul(tr)} na okrążenie.") \
+                if przed else (f" Dogania cię {ul(-tr)} na okrążenie." if tr < 0 else
+                               f" Uciekasz mu {ul(tr)} na okrążenie.")
+        return t
+
+    def k_interwaly(self, _):
+        w = [self.k_przod(0), self.k_tyl(0)]
+        if self.moja_poz() > 2:
+            w.append(self.k_lider(0))
+        return " ".join(w)
+
+    def rywale(self, p, fn):
+        w = [fn(i, g) for s, g, n in ((-1, "Z przodu", "przod"), (1, "Z tyłu", "tyl")) if p in (None, n)
+             for i in [self.sasiad(s)] if i is not None]
+        return " ".join(w) or "Nie ma nikogo obok w klasie."
+
+    def k_rywal_opony(self, p):
+        def fn(i, gdzie):
+            n, r = self.tor.na_oponach(i), self.tor.r.get(i)
+            if n is None:
+                return f"{gdzie} {self.nazwisko(i)}, brak danych."
+            return (f"{gdzie} {self.nazwisko(i)}, opony mają " + ("" if r.pewny else "co najmniej ")
+                    + okr(n) + "."
+                    + (f" Postój trwał {round(r.postoj)} sekund." if r.postoj else ""))
+        return self.rywale(p, fn)
+
+    def k_rywal_zjazd(self, p):
+        if not self.wyscig():
+            return "Zjazdy rywali liczę tylko w wyścigu."
+
+        def fn(i, gdzie):
+            n, k = self.zjazd(i)
+            return f"{gdzie} {self.nazwisko(i)}, " + {
+                "boks": "jest w boksie", "meta": "powinien dojechać do mety", "teraz": "może zjechać w każdej chwili",
+                "ok": f"zjazd za około {okr(n or 0)}", "max": f"zjazd najpóźniej za około {okr(n or 0)}"}.get(
+                    k, "jeszcze nie wiem, kiedy zjedzie") + "."
+        return self.rywale(p, fn)
+
+    def k_przod(self, _):
+        i = self.sasiad(-1)
+        return self.opis(i, "Z przodu") if i is not None else "Nikogo przed tobą w klasie."
+
+    def k_tyl(self, _):
+        i = self.sasiad(1)
+        return self.opis(i, "Z tyłu") if i is not None else "Nikogo za tobą w klasie."
+
+    def k_lider(self, _):
+        p, k = self.moja_poz(), self.kolejnosc()
+        return "Ty prowadzisz." if p == 1 else self.opis(k[0], "Lider") if p else "Nie widzę lidera."
+
+    def k_wyprzedzanie(self, _):
+        if self.g("SessionFlags", 0) & ZOLTA:
+            return "Nie. Jest żółta flaga."
+        b = {2: "Auto jest z lewej.", 3: "Auto jest z prawej.", 4: "Auta są z obu stron.",
+             5: "Dwa auta z lewej.", 6: "Dwa auta z prawej."}.get(self.g("CarLeftRight", 0))
+        if b:
+            return b + " Trzymaj swoją linię."
+        # Najbliższe auto fizycznie z przodu, także dublowane
+        auta = [(l, i) for i in self.kierowcy() if i != self.ja and not self.g("CarIdxOnPitRoad")[i]
+                for l in [self.luka(i)] if l is not None and l > 0]
+        if not auta:
+            return "Przed tobą pusto."
+        l, i = min(auta)
+        d = self.dystans(i) - self.dystans(self.ja)
+        kto = self.nazwisko(i)
+        kl = self.g("CarIdxClass")
+        if kl and kl[i] != kl[self.ja]:
+            kto += ", inna klasa"
+        elif d < 0:
+            kto += ", to dublowany"
+        elif d >= 1:
+            kto += ", jest okrążenie przed tobą"
+        t, tr = f"{kto}, {ul(l)} sekundy.", self.trend(i)
+        if l < 1:
+            t += " Jesteś w zasięgu ataku."
+        elif tr is not None and tr < -0.05:
+            t += f" Zbliżasz się {ul(-tr, 2)} na okrążenie, dogonisz za około {okr(max(1, math.ceil((l - 0.5) / -tr)))}."
+        elif tr is not None:
+            t += " Nie zbliżasz się."
+        ty = [-x for j in self.kierowcy() if j != self.ja for x in [self.luka(j)] if x is not None and x < 0]
+        if ty and min(ty) < 1:
+            t += f" Uwaga, z tyłu auto {ul(min(ty))} sekundy."
+        return t
+
+    def k_status(self, _):
+        return " ".join([self.k_pozycja(0), self.k_do_konca(0), self.k_przod(0), self.k_tyl(0),
+                         self.k_ile_paliwa(0)])
+
+    def k_ostatnie(self, _):
+        t = self.g("LapLastLapTime", -1)
+        return f"Ostatnie okrążenie: {czas(t)}." if t > 0 else "Nie ma jeszcze czasu okrążenia."
+
+    def k_najlepsze(self, _):
+        t = self.g("LapBestLapTime", -1)
+        return f"Najlepsze okrążenie: {czas(t)}." if t > 0 else "Nie ma jeszcze najlepszego czasu."
+
+    def k_tempo(self, _):
+        if not self.czasy:
+            return "Za mało czystych okrążeń."
+        t = f"Średnia z {len(self.czasy)} {odm(len(self.czasy), 'okrążenia', 'okrążeń', 'okrążeń')}: {czas(self.sr_okr())}."
+        if self.g("LapDeltaToBestLap_OK"):
+            d = self.g("LapDeltaToBestLap", 0)
+            t += f" Teraz jedziesz {ul(abs(d))} {'wolniej' if d > 0 else 'szybciej'} od najlepszego."
+        i = self.sasiad(-1)
+        o = (self.g("CarIdxLastLapTime") or [])[i] if i is not None else -1
+        return t + (f" Rywal z przodu ostatnio {czas(o)}." if o > 0 else "")
+
+    def k_incydenty(self, _):
+        n = self.g("PlayerCarMyIncidentCount", 0)
+        lim = ((self.g("WeekendInfo") or {}).get("WeekendOptions") or {}).get("IncidentLimit")
+        return f"Punkty incydentów: {n}" + (f", limit {lim}." if str(lim).isdigit() else ".")
+
+    def k_flaga(self, _):
+        f = self.g("SessionFlags", 0)
+        for bit, t in ((F.disqualify, "Dyskwalifikacja"), (F.repair, "Flaga naprawy, zjedź do boksu"),
+                       (F.black, "Czarna flaga"), (F.red, "Czerwona flaga"),
+                       (F.checkered, "Flaga w szachownicę"), (ZOLTA, "Żółta flaga"),
+                       (F.blue, "Niebieska flaga"), (F.white, "Biała, ostatnie okrążenie")):
+            if f & bit:
+                return t + "."
+        return "Tor jest czysty."
+
+    def k_stan_opon(self, _):
+        w = []
+        for o, (n, _, _) in OPONY.items():
+            v = [self.g(o.upper() + "wear" + s) for s in "LMR"]
+            if all(x is not None for x in v):
+                w.append(f"{n} {round(min(v) * 100)}")
+        return ("Bieżnik w procentach z ostatniego postoju: " + ", ".join(w) + "." if w else
+                "To auto nie podaje zużycia opon.")
+
+    def k_pogoda(self, _):
+        return " ".join([self.k_deszcz(0), self.k_temperatura(0), self.k_wiatr(0)])
+
+    def k_deszcz(self, _):
+        p, m = self.g("Precipitation", 0), MOKRO.get(self.g("TrackWetness", 0))
+        t = f"Pada, intensywność {round(p * 100)} procent." if p > 0.01 else "Nie pada."
+        h = self.pogoda_hist
+        if h:
+            stare = min(h, key=lambda x: abs(x[0] - (h[-1][0] - 300)))
+            if h[-1][0] - stare[0] > 120 and abs(p - stare[1]) > 0.03:
+                t += " Deszcz się nasila." if p > stare[1] else " Deszcz słabnie."
+        return t + (f" Tor {m}." if m else "")
+
+    def k_temperatura(self, _):
+        a, b = round(self.g("TrackTempCrew", 0)), round(self.g("AirTemp", 0))
+        return f"Tor {a} {odm(a, 'stopień', 'stopnie', 'stopni')}, powietrze {b}."
+
+    def k_wiatr(self, _):
+        v = round(self.g("WindVel", 0) * 3.6)
+        k = ["północny", "północno-wschodni", "wschodni", "południowo-wschodni", "południowy",
+             "południowo-zachodni", "zachodni", "północno-zachodni"][
+            round(math.degrees(self.g("WindDir", 0)) / 45) % 8]
+        return f"Wiatr {k}, {v} {odm(v, 'kilometr', 'kilometry', 'kilometrów')} na godzinę."
+
+    def k_rozmowa(self, p):
+        """'Mów mniej', 'mów więcej' albo od razu konkretny poziom."""
+        n = self.poziom()
+        self.cicho = False
+        n = self.ust["rozmowa"] = max(0, min(3, n + p[1] if isinstance(p, tuple) else p))
+        return ("Dobrze, milczę. Odpowiem, gdy zapytasz.", "Dobrze, mówię tylko o najważniejszym.", "Dobrze, mówię normalnie.",
+                "Dobrze, po każdym okrążeniu dostaniesz pełny raport.")[n]
+
+    def k_cisza(self, tak):
+        self.cicho = tak
+        if not tak and not self.poziom():
+            self.ust["rozmowa"] = 2
+        return "Dobrze, odzywam się tylko na pytanie." if tak else "Znowu będę informować."

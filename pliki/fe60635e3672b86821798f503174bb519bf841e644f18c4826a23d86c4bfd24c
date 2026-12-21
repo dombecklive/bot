@@ -1,0 +1,571 @@
+"""Taktyka: gdzie wyjadę po postoju, podcięcie (undercut), deszczówki czy slicki, wjazd do alei i znaczniki do protestu.
+
+Gra nie podaje, gdzie jest wjazd i wyjazd z alei ani ile kosztuje postój. Program mierzy to na wszystkich autach,
+które zjeżdżają, i pamięta dla każdego toru. Czas na stanowisku zna z moich postojów tym autem, a zanim je pozna,
+bierze czasy innych aut z mojej klasy."""
+import math
+import os
+import statistics
+import time
+from collections import deque
+
+import irsdk
+
+import glos
+
+LIMITER = 0x10  # EngineWarnings: limiter w alei włączony
+CZARNA = 0x010000
+F = irsdk.Flags
+ZOLTA = F.yellow | F.yellow_waving | F.caution | F.caution_waving
+PLIKI = os.path.join(glos.DANE, "znaczniki")
+
+
+def ul(x, m=1):
+    import silnik
+    return silnik.ul(x, m)
+
+
+def odm(n, a, b, c):
+    import silnik
+    return silnik.odm(n, a, b, c)
+
+
+def mediana(x):
+    x = list(x)
+    return statistics.median(x) if x else None
+
+
+def okrag(xs):
+    """Mediana miejsc na okrążeniu (0..1), także gdy leżą po obu stronach linii mety."""
+    r = xs[0]
+    return (r + statistics.median((x - r + .5) % 1 - .5 for x in xs)) % 1
+
+
+class Taktyka:
+    def __init__(self, s):
+        self.s = s
+        self.brudne, self.zapis_t = False, 0.0
+        self.ham, self.ham_auto = deque(maxlen=300), None  # opóźnienia przy mocnym hamowaniu tym autem, m/s²
+        self.zeruj()
+
+    def zeruj(self):
+        self.al = {}  # auto -> [wjazd do alei, sekundy na stanowisku, od kiedy stoi teraz]
+        self.byl_al, self.byla_pow = {}, {}
+        self.okr = {}  # auto -> ostatni czas okrążenia z gry
+        self.w_alei = set()  # auta, które w tym okrążeniu były w alei
+        self.okrazenia = deque(maxlen=4000)  # (chwila, auto, czas, mieszanka, wiek stintu, z postojem lub żółtą)
+        self.postoje = {}  # auto -> sekundy na stanowisku w ostatnim postoju
+        self.ryw = None  # zapowiedziany postój rywala: (auto, przewidywana luka, chwila)
+        self.wj = set()  # co już powiedziałem przed tym wjazdem
+        self.moje_al, self.lim_t, self.po_alei, self.w3_t = False, None, False, None
+        self.moj = None  # mój postój: paliwo na początku, opony, naprawa, kara
+        self.rada, self.rada_t, self.ocena_t = None, -999.0, 0.0
+        self.pod = {}
+
+    def u(self, k):
+        import info
+        return self.s.ust.get(k, info.DOM[k])
+
+    # --- pamięć -----------------------------------------------------------------
+    def tor_pam(self):
+        k = str((self.s.g("WeekendInfo") or {}).get("TrackID") or "")
+        return self.s.pamiec.setdefault("_aleja", {}).setdefault(k, {}) if k else {}
+
+    def auto_pam(self):
+        k = self.s.auto_klucz
+        return self.s.pamiec.setdefault(k, {}) if k else {}
+
+    def dopisz(self, gdzie, klucz, x, ile=15):
+        lst = gdzie.setdefault(klucz, [])
+        lst.append(x)
+        del lst[:-ile]
+        self.brudne = True
+
+    def wjazd(self):
+        w = self.tor_pam().get("wj")
+        return okrag(w) if w and len(w) >= 3 else None
+
+    def wyjazd(self):
+        w = self.tor_pam().get("wy")
+        return okrag(w) if w and len(w) >= 3 else None
+
+    # --- co klatkę ---------------------------------------------------------------
+    def krok(self, teraz):
+        s = self.s
+        al, pct, pow_ = s.g("CarIdxOnPitRoad"), s.g("CarIdxLapDistPct"), s.g("CarIdxTrackSurface")
+        ost, fl = s.g("CarIdxLastLapTime"), s.g("SessionFlags", 0)
+        if not al or not pct or not pow_:
+            return
+        tp, zolta = self.tor_pam(), bool(fl & ZOLTA)
+        for i in s.kierowcy():
+            a, p, w = bool(al[i]), pct[i], pow_[i]
+            b, bw = self.byl_al.get(i), self.byla_pow.get(i)
+            self.byl_al[i], self.byla_pow[i] = a, w
+            if p < 0:
+                self.al.pop(i, None)
+                continue
+            if a or zolta:
+                self.w_alei.add(i)
+            if ost and ost[i] > 0 and ost[i] != self.okr.get(i):
+                if i in self.okr:
+                    wiek = s.tor.na_oponach(i)
+                    self.okrazenia.append((teraz, i, ost[i], s.opona(i), -1 if wiek is None else wiek, i in self.w_alei))
+                self.okr[i] = ost[i]
+                self.w_alei.discard(i)
+            if b is None or bw is None or bw < 0:
+                continue
+            v = s.tor.predkosc(i)
+            jedzie = (v or 0) > 0
+            if a and not b and bw in (2, 3) and w != 1 and jedzie:  # wjechał z toru; holowanie i garaż się nie liczą
+                self.dopisz(tp, "wj", round(p, 5))
+                self.al[i] = [teraz, 0.0, None, zolta, None]
+                if i == s.ja:
+                    self.moj = None
+            elif b and not a:
+                if w in (2, 3) and jedzie:  # droga zjazdowa za linią limitu bywa jeszcze oznaczona jako 2
+                    self.dopisz(tp, "wy", round(p, 5))
+                z = self.al.pop(i, None)
+                if z:
+                    stal = z[1] + (teraz - z[2] if z[2] is not None else 0)
+                    jazda = teraz - z[0] - stal
+                    # Kolejka, zamknięty wyjazd albo neutralizacja: taki przejazd nie mówi, ile kosztuje aleja
+                    if 4 < jazda < 150 and not z[3] and not zolta:
+                        self.dopisz(tp, "jazda", round(jazda, 2))
+                    if stal > 2:
+                        self.postoje[i] = stal
+                    if i == s.ja:
+                        self.koniec_postoju(stal)
+                self.wyjazd_rywala(i, teraz)
+            z = self.al.get(i)
+            if a and z:
+                if w == 1 and z[2] is None:
+                    z[2] = teraz
+                    if i == s.ja:
+                        self.moj = {"f": s.g("FuelLevel", 0.0), "op": None, "n": 0.0, "kara": False}
+                elif w != 1 and z[2] is not None:
+                    z[1] += teraz - z[2]
+                    z[2] = None
+                stoi = w != 1 and v is not None and v * (s.dlugosc_toru() or 4000) < .5
+                z[4] = (z[4] or teraz) if stoi else None
+                if zolta or z[4] is not None and teraz - z[4] > 3:
+                    z[3] = True  # neutralizacja albo dłuższe stanie w alei poza stanowiskiem (kolejka, zamknięty wyjazd)
+        if self.moj is not None:  # mój postój w toku: co naprawdę robią mechanicy
+            if s.g("PitstopActive") and self.moj["op"] is None:
+                self.moj["op"] = bool(s.g("PitSvFlags", 0) & 15)
+            self.moj["n"] = max(self.moj["n"], s.g("PitRepairLeft", 0.0) + s.g("PitOptRepairLeft", 0.0))
+            self.moj["kara"] |= bool(fl & CZARNA)
+        self.wjazd_krok(teraz)
+        if teraz - self.ocena_t >= 5:
+            self.ocena_t = teraz
+            self.ocen_opony(teraz)
+        if self.brudne and teraz - self.zapis_t > 60 and s.auto_klucz:
+            self.zapis_t, self.brudne = teraz, False
+            s.zapisz_spalanie()
+
+    def koniec_postoju(self, stal):
+        m, s = self.moj, self.s
+        self.moj = None
+        if not m or m["kara"] or m["op"] is None or stal < 2:
+            return
+        lit = max(0.0, s.g("FuelLevel", 0.0) - m["f"])
+        self.dopisz(self.auto_pam(), "post", [round(lit, 1), m["op"], round(m["n"], 1), round(stal, 1)])
+
+    # --- koszt postoju -----------------------------------------------------------
+    def odcinek(self):
+        """Ile trwa przejazd torem od wjazdu do wyjazdu z alei w tempie mojej klasy."""
+        if "_odc" in self.s.klatka:
+            return self.s.klatka["_odc"]
+        s, wj, wy, t = self.s, self.wjazd(), self.wyjazd(), []
+        dl = None if wj is None or wy is None else (wy - wj) % 1
+        al = s.g("CarIdxOnPitRoad") or {}
+        if dl and dl < .5:
+            for i in s.klasa():
+                d, r = s.tor.d.get(i), s.tor.r.get(i)
+                if d is None or (al and al[i]):
+                    continue
+                d2 = math.floor(d - wy) + wy
+                d1 = d2 - dl
+                if r and r.start > d1 - .05:  # w tym czasie wyjeżdżał z boksu
+                    continue
+                a, b = s.tor.kiedy(i, d1), s.tor.kiedy(i, d2)
+                if a is not None and b is not None and 0 < b - a < 60:
+                    t.append(b - a)
+            if not t and s.sr_okr():
+                t = [dl * s.sr_okr()]
+        w = s.klatka["_odc"] = mediana(t)
+        return w
+
+    def strata_alei(self):
+        """Sekundy straty na samym przejeździe aleją, bez stania na stanowisku."""
+        j, o = self.tor_pam().get("jazda"), self.odcinek()
+        if not j or len(j) < 2 or o is None:
+            return None
+        return max(0.0, mediana(j) - o)
+
+    def ile_stoi(self, lit, op, napr):
+        """(sekundy na stanowisku, czy z moich pomiarów) dla podanej obsługi."""
+        p = self.auto_pam().get("post") or []
+        tempo = mediana(l / t for l, o, n, t in p if not o and n < .5 and l > 3 and t > 1)
+        if op:
+            same = [t for l, o, n, t in p if o and n < .5 and l < 1]
+            dod = mediana(t - l / tempo for l, o, n, t in p if o and n < .5) if tempo else None
+            if lit < 1 and same:
+                return mediana(same) + napr, True
+            if tempo and dod is not None:
+                return lit / tempo + max(0.0, dod) + napr, True
+        elif tempo:
+            return lit / tempo + napr, True
+        podobne = [t for l, o, n, t in p if o == bool(op) and n < .5 and abs(l - lit) <= max(5.0, .25 * lit)]
+        if podobne:
+            return mediana(podobne) + napr, True
+        inni = [x for i, x in self.postoje.items() if i in self.s.klasa() and i != self.s.ja]
+        return (mediana(inni) + napr, False) if inni else (None, False)
+
+    def moj_plan(self, opony=None):
+        s = self.s
+        fl, bak, f = s.g("PitSvFlags", 0), s.pelny_bak(), s.g("FuelLevel", 0.0)
+        lit = s.g("PitSvFuel", 0.0) if fl & 16 else 0.0
+        if bak:
+            lit = min(lit, max(0.0, bak - f))
+        return self.ile_stoi(lit, bool(fl & 15) if opony is None else opony, s.g("PitRepairLeft", 0.0))
+
+    def strata(self, i=None, opony=None):
+        """(cały koszt postoju w sekundach, czy pewny) dla mnie albo auta i."""
+        a = self.strata_alei()
+        if a is None:
+            return None, False
+        if i is None or i == self.s.ja:
+            st, pew = self.moj_plan(opony)
+        else:
+            inni = [x for j, x in self.postoje.items() if j in self.s.klasa() and j != self.s.ja]
+            st, pew = self.postoje.get(i) or mediana(inni), False
+        return (None, False) if st is None else (a + st, pew)
+
+    # --- gdzie wyjadę --------------------------------------------------------------
+    def nr(self, i):
+        return str(self.s.kierowcy().get(i, {}).get("CarNumber") or "")
+
+    def po_postoju(self):
+        """Gdzie wyjadę, gdy zjadę na tym okrążeniu."""
+        s = self.s
+        L, pew = self.strata()
+        k, ja = [i for i in s.kolejnosc() if i in s.tor.d], s.ja
+        if L is None or ja not in k:
+            return None
+        m, za = k.index(ja), []
+        for j in k[m + 1:]:
+            o = s.odstep(j, ja)
+            if o[0] != "s":
+                break
+            za.append((j, o[1]))
+        mija = [(j, x) for j, x in za if x < L]
+        przod = None
+        if mija:
+            j, x = max(mija, key=lambda q: q[1])
+            przod = (j, L - x)
+        elif m > 0:
+            o = s.odstep(ja, k[m - 1])
+            przod = (k[m - 1], o[1] + L) if o[0] == "s" else None
+        reszta = [(j, x - L) for j, x in za if x >= L]
+        al = s.g("CarIdxOnPitRoad") or {}
+        tyl = reszta[0] if reszta else None
+        ruch = []  # kto będzie tuż obok na wyjeździe, z dowolnej klasy
+        T = s.sr_okr()
+        for j in s.kierowcy():
+            x = s.luka(j) if j != ja and not (al and al[j]) else None
+            y = None if x is None or not T else (x + L + T / 2) % T - T / 2
+            if y is not None and abs(y) < 1.5 and j not in (przod or (None,))[:1] + (tyl or (None,))[:1]:
+                ruch.append((abs(y), j))
+        return {"L": L, "pewna": pew, "poz": m + 1 + len(mija), "przod": przod, "tyl": tyl, "ruch": min(ruch)[1] if ruch else None}
+
+    def brak_danych(self):
+        if self.strata_alei() is None:
+            return "I don't know the pit stop time loss at this track yet. I'll work it out once a car goes through the pit lane."
+        return "I don't know the stop time yet. I'll work it out after the first stop in your class."
+
+    def zdanie_po_postoju(self):
+        w = self.po_postoju()
+        if not w:
+            return self.brak_danych()
+        s = self.s
+        t = f"If you box now, you'll rejoin in P{w['poz']}."
+        if w["przod"]:
+            t += f" {s.nazwisko(w['przod'][0])} ahead by {ul(w['przod'][1])} seconds."
+        if w["tyl"]:
+            t += f" {s.nazwisko(w['tyl'][0])} behind by {ul(w['tyl'][1])} seconds."
+        if w["ruch"] is not None:
+            t += f" {s.nazwisko(w['ruch'])} will be right there at pit exit."
+        return t + ("" if w["pewna"] else ' Stop time is based on other cars in your class.')
+
+    # --- podcięcie -------------------------------------------------------------------
+    def zysk_opon(self, i):
+        """O ile sekund na okrążeniu auto na świeżych oponach jest szybsze od auta i na jego obecnych.
+        Z tempa całej mojej klasy: jak zwalnia się z każdym okrążeniem stintu (razem ze spalaniem paliwa)."""
+        s, kl = self.s, set(self.s.klasa())
+        teraz, x, y, auta = s.zegar(), [], [], set()
+        dane = [(i_, lt, w) for t, i_, lt, op, w, pit in self.okrazenia if i_ in kl and not pit and w >= 1 and teraz - t < 3600]
+        sr = {}
+        for i_, lt, _ in dane:
+            sr.setdefault(i_, []).append(lt)
+        sr = {k: statistics.median(v) for k, v in sr.items() if len(v) >= 3}
+        for i_, lt, w in dane:
+            if i_ in sr and .97 < lt / sr[i_] < 1.04:
+                x.append(w)
+                y.append(lt / sr[i_])
+                auta.add(i_)
+        wiek = s.tor.na_oponach(i)
+        if len(x) < 20 or len(auta) < 3 or wiek is None or wiek < 3:
+            return None
+        mx, my = sum(x) / len(x), sum(y) / len(y)
+        vx = sum((a - mx) ** 2 for a in x)
+        if vx <= 0:
+            return None
+        b = sum((a - mx) * (c - my) for a, c in zip(x, y)) / vx
+        return b * (wiek - 1) * s.sr_okr() if b > 0 else 0.0
+
+    def zdanie_podciecie(self):
+        s = self.s
+        k, ja = [i for i in s.kolejnosc() if i in s.tor.d], s.ja
+        if ja not in k:
+            return "I can't see you in the standings yet."
+        m = k.index(ja)
+        if m == 0:
+            return "You're leading your class, there's no one to undercut."
+        j = k[m - 1]
+        o = s.odstep(ja, j)
+        kto = s.nazwisko(j)
+        if o[0] != "s":
+            return f'{kto} is a lap ahead of you.'
+        L, _ = self.strata(opony=True)  # podcięcie to zawsze postój po świeże opony
+        Lr, _ = self.strata(j)
+        if L is None or Lr is None:
+            return self.brak_danych()
+        trzeba = o[1] + L - Lr
+        if trzeba <= 0:
+            return f'If you box now and {kto} boxes right after you, you come out ahead. His stop is longer.'
+        t = f'Undercut: on fresh tires you need to make up {ul(trzeba)} seconds on {kto} before he pits.'
+        n, rodz = s.zjazd(j)
+        z = self.zysk_opon(j)
+        if z is None:
+            return t + " I don't know yet how much fresh tires are worth here."
+        if z < .1:
+            return t + " Fresh tires are worth almost nothing in your class. The undercut won't work."
+        ile = n if rodz in ("ok", "max") and n else 1
+        t += f' Fresh tires are worth about {ul(z)} seconds a lap.'
+        if rodz in ("ok", "max") and n:
+            t += f" {kto} should pit in about {n} {odm(n, 'lap', 'laps', 'laps')}."
+        return t + (' It should work.' if z * ile > trzeba * 1.15 else " That's not enough.")
+
+    # --- postoje rywali -------------------------------------------------------------
+    def zjazd_rywala(self, i, teraz):
+        """Sąsiad w klasie wjechał do alei. Zwraca True, gdy powiedziałem, gdzie wyjedzie."""
+        s = self.s
+        if i == s.ja or not s.sciganie() or not self.u("tak_ryw") or i not in s.klasa():
+            return False
+        pow_ = s.g("CarIdxTrackSurface")
+        if pow_ and pow_[i] == 1 or not (s.tor.predkosc(i) or 0) > 0:  # holowany prosto na stanowisko
+            return False
+        k = [j for j in s.kolejnosc() if j in s.tor.d]
+        if s.ja not in k or i not in k or abs(k.index(s.ja) - k.index(i)) != 1:
+            return False
+        L, _ = self.strata(i)
+        if L is None:
+            return False
+        przed = k.index(i) < k.index(s.ja)
+        o = s.odstep(s.ja, i) if przed else s.odstep(i, s.ja)
+        if o[0] != "s":
+            return False
+        po = o[1] - L if przed else -o[1] - L  # dodatnie: wyjedzie przede mną
+        self.ryw = (i, po, teraz)
+        kto = s.nazwisko(i)
+        if abs(po) < 1:
+            s.mow(f"{kto} is pitting. He'll rejoin right alongside you.", waga=2)
+        elif po > 0:
+            s.mow(f"{kto} is pitting. He'll rejoin about {ul(po)} seconds ahead of you.", waga=2)
+        else:
+            s.mow(f"{kto} is pitting. He'll rejoin about {ul(-po)} seconds behind you.", waga=2)
+        return True
+
+    def wyjazd_rywala(self, i, teraz):
+        s, r = self.s, self.ryw
+        if not r or r[0] != i or teraz - r[2] > 240:
+            return
+        self.ryw = None
+        k = [j for j in s.kolejnosc() if j in s.tor.d]
+        if s.ja not in k or i not in k:
+            return
+        przed = k.index(i) < k.index(s.ja)
+        o = s.odstep(s.ja, i) if przed else s.odstep(i, s.ja)
+        if o[0] != "s" or o[1] > 60:
+            return
+        gdzie = 'ahead of you' if przed else 'behind you'
+        s.mow(f'{s.nazwisko(i)} rejoined {ul(o[1])} seconds {gdzie}.', waga=2)
+
+    # --- wjazd do alei -----------------------------------------------------------------
+    def opoznienie(self):
+        """Jak mocno to auto hamuje (m/s²), z mocnych hamowań na torze."""
+        if len(self.ham) >= 40:
+            x = sorted(self.ham)
+            return x[int(len(x) * .7)]
+        return self.auto_pam().get("ham") or 11.0  # zanim poznam to auto: typowe hamowanie auta wyścigowego przy tej prędkości
+
+    def wjazd_krok(self, teraz):
+        s = self.s
+        if not s.g("IsOnTrack"):
+            self.moje_al, self.lim_t, self.po_alei = False, None, False
+            return
+        if s.auto_klucz != self.ham_auto:  # inne auto hamuje inaczej
+            self.ham_auto = s.auto_klucz
+            self.ham.clear()
+        v, al = s.g("Speed", 0.0), bool(s.g("OnPitRoad"))
+        if s.g("Brake", 0) > .85 and v > 25 and s.g("LongAccel", 0) < -3 and not al:
+            self.ham.append(-s.g("LongAccel"))
+            if len(self.ham) % 100 == 0 and s.auto_klucz:
+                self.auto_pam()["ham"] = round(self.opoznienie(), 2)
+                self.brudne = True
+        pow_ = s.g("CarIdxTrackSurface")
+        w = pow_[s.ja] if pow_ else 3
+        lim, ew = s.boks.limit(), s.g("EngineWarnings", 0)
+        jest_lim = s.g("dcPitSpeedLimiterToggle") is not None
+        if self.moje_al and not al:  # właśnie minąłem linię końca limitu
+            self.lim_t, self.po_alei = teraz, True
+        self.moje_al = al
+        if self.lim_t is not None:
+            if al or not ew & LIMITER:
+                self.lim_t = None
+            elif teraz - self.lim_t > 1.5 and v > 3:
+                self.lim_t = None
+                if self.u("pit_limiter"):
+                    s.mow('Limiter off!', True, waga=1)
+        if w == 3:
+            if self.w3_t is None:
+                self.w3_t = teraz
+            if teraz - self.w3_t > 2:  # dopiero po chwili na torze: krawężnik albo wyjazd poza tor nie liczą się jako nowy dojazd
+                self.wj.clear()
+                self.po_alei = False
+        else:
+            self.w3_t = None
+        if w != 2 or al or not lim or self.po_alei:  # droga wyjazdowa też bywa oznaczona jako 2
+            return
+        wj, dl, p = self.wjazd(), s.dlugosc_toru(), s.g("LapDistPct", -1)
+        d = (wj - p) % 1 * dl if wj is not None and dl and p >= 0 else None
+        if d is not None and d > 700:
+            d = None
+        limiter = bool(ew & LIMITER)
+        if d is None:  # nie znam jeszcze miejsca wjazdu
+            if jest_lim and not limiter and v > lim + 1 and "lim" not in self.wj and self.u("pit_limiter"):
+                self.wj.add("lim")
+                s.mow("Limiter!", True, waga=1)
+            return
+        a = self.opoznienie()
+        # Mówimy w ostatniej chwili, w której po komendzie da się jeszcze zwolnić do limitu.
+        # Kto hamuje sam, zwykle zaczyna wcześniej i nie słyszy nic.
+        dv = v * v - lim * lim
+        kto_nie_hamuje = s.g("Brake", 0) < .3 and dv / (2 * max(d - .6 * v, 1.0)) > .85 * a  # z czasem na usłyszenie i reakcję
+        za_slabo = dv / (2 * max(d - .25 * v, 1.0)) > 1.1 * a  # hamuje, ale tak nie zdąży
+        if v > lim + 1 and (kto_nie_hamuje or za_slabo) and "ham" not in self.wj and self.u("pit_wjazd"):
+            self.wj.add("ham")
+            s.mow('Brake, pit entry!', True, waga=1)
+        if jest_lim and not limiter and d < 50 and "lim" not in self.wj and self.u("pit_limiter"):
+            self.wj.add("lim")
+            s.mow("Limiter!", True, waga=1)
+        if d < 30 and v > lim + .4 and dv / (2 * max(d, 1.0)) > a and "szyb" not in self.wj and self.u("pit_wjazd"):  # już nie zdąży
+            self.wj.add("szyb")
+            s.mow('Too fast at pit entry!', True, waga=1)
+
+    # --- deszczówki czy slicki -----------------------------------------------------------
+    def tempo_opon(self):
+        """(o ile deszczówki są szybsze w s/okr, ile aut na deszczówkach, ile na slickach) w mojej klasie, z ostatnich 4 minut."""
+        s, kl, teraz = self.s, set(self.s.klasa()), self.s.zegar()
+        g = {"mokra": {}, "sucha": {}}
+        for t, i, lt, op, w, pit in self.okrazenia:
+            if teraz - t < 240 and i in kl and not pit and w >= 1 and op in g:
+                g[op].setdefault(i, []).append(lt)
+        med = {}
+        for op, d in g.items():
+            c = [statistics.median(v) for v in d.values()]
+            if len(c) >= 2:
+                m = statistics.median(c)
+                c = [x for x in c if x < 1.15 * m]
+                med[op] = (statistics.median(c), len(c))
+        if len(med) < 2:
+            return None, len(g["mokra"]), len(g["sucha"])
+        return med["sucha"][0] - med["mokra"][0], med["mokra"][1], med["sucha"][1]
+
+    def rada_opon(self):
+        """(kod, zdanie): kod 'mokre' albo 'suche', gdy opłaca się zmienić, inaczej None."""
+        s = self.s
+        moja = s.opona(s.ja)
+        d, nm, ns = self.tempo_opon()
+        if d is None:
+            if nm and not ns or ns and not nm:
+                return None, 'Not enough data: everyone in your class is on the same tires.'
+            return None, 'Not enough data: I need laps from at least two cars on wets and two on slicks.'
+        if moja == "sucha" and d > 0 and not s.g("WeatherDeclaredWet"):
+            return None, "Wets are faster, but the track hasn't been declared wet, so you can't fit them."
+        na_mokre = moja != "mokra"
+        zysk = d if na_mokre else -d
+        co = 'Wets' if na_mokre else 'Slicks'
+        if zysk < .5:
+            szyb = 'wets' if d > 0 else 'slicks'
+            return None, f'Stay out on your tires. The difference is small: {szyb} faster by {ul(abs(d))} seconds.'
+        L, _ = self.strata(opony=True)
+        if L is None:
+            return None, f'{co} are {ul(zysk)} seconds a lap faster. ' + self.brak_danych()
+        zwrot = math.ceil(L / zysk)
+        t = f"{co} are {ul(zysk)} seconds a lap faster. The stop pays off after {zwrot} {odm(zwrot, 'lap', 'laps', 'laps')}."
+        ile = s.ile_okr()
+        if ile is not None and ile < zwrot + .5:
+            return None, t + ' Not enough laps left, stay out on your tires.'
+        return ("mokre" if na_mokre else "suche"), t + (' Box for wets.' if na_mokre else ' Box for slicks.')
+
+    def ocen_opony(self, teraz):
+        s = self.s
+        if not self.u("tak_deszcz") or not s.sciganie() or s.g("OnPitRoad"):
+            return
+        kod, t = self.rada_opon()
+        if kod is None:
+            if self.rada and teraz - self.rada_t > 60:
+                self.rada = None
+            return
+        d = self.tempo_opon()[0] or 0
+        if kod != self.rada or teraz - self.rada_t > 180 or abs(d) - self.pod.get("d", 0) > 1.5 and teraz - self.rada_t > 60:
+            self.rada, self.rada_t, self.pod["d"] = kod, teraz, abs(d)
+            s.mow(t, waga=1)
+
+    # --- znaczniki do protestu ---------------------------------------------------------------
+    def zaznacz(self):
+        s = self.s
+        t = max(0.0, s.g("SessionTime", 0.0) - 2)  # słowa padają chwilę po zdarzeniu
+        e = s.kontrola.znacznik(s.ja, t)
+        z = s.kierowcy().get(e.get("z"), {})
+        w = s.g("WeekendInfo") or {}
+        sesje = (s.g("SessionInfo") or {}).get("Sessions") or []
+        nazwa = next((str(x.get("SessionType") or "") for x in sesje if x.get("SessionNum") == s.g("SessionNum", 0)), "")
+        ts = int(t)
+        wiersz = (f"{time.strftime('%H:%M:%S')}  Subsession {w.get('SubSessionID') or '–'} · {nazwa} · lap {e.get('okr') or '–'} · session time {ts // 3600}:{ts // 60 % 60:02d}:{ts % 60:02d} · {e.get('gdzie') or ''}")
+        if z:
+            wiersz += f" · next to #{z.get('CarNumber', '')} {z.get('UserName', '')}"
+        try:
+            os.makedirs(PLIKI, exist_ok=True)
+            tor_ = str(w.get("TrackDisplayName") or "tor").replace("/", "-")
+            with open(os.path.join(PLIKI, f"{time.strftime('%Y-%m-%d')} {tor_}.txt"), "a", encoding="utf-8") as f:
+                f.write(wiersz + "\n")
+        except OSError:
+            pass
+        return 'Marked.' + (f" {s.nazwisko(e['z'])} was next to you." if z else "")
+
+    # --- do okienka Strategia -------------------------------------------------------------------
+    def wiersze(self):
+        s, w = self.s, []
+        p = self.po_postoju()
+        if p:
+            x = f"P{p['poz']}"
+            if p["przod"]:
+                x += f" · {ul(p['przod'][1])} s behind #{self.nr(p['przod'][0])}"
+            w += [('Pit stop time loss', f"≈ {round(p['L'])} s"), ('Rejoin if you box now', x)]
+        if s.g("WeatherDeclaredWet") or s.opona(s.ja) == "mokra":
+            d = self.tempo_opon()[0]
+            w.append(('Wets vs slicks', "–" if d is None else
+                      f'wets faster by {ul(d)} s' if d >= 0 else f'slicks faster by {ul(-d)} s'))
+        return w

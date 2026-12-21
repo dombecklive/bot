@@ -1,13 +1,25 @@
 {
-"wersja": "1.10.4",
+"wersja": "1.11.0",
 "baza": 1,
 "opis": [
-"Treść nie wychodzi już poza okno programu po przesuwaniu",
-"Race Control nie zgłasza wypadku, gdy auto jest odholowane albo zresetowane"
+"Nowa funkcja: gdzie wyjedziesz po postoju (pozycja, kto przed i za tobą, strata na postój) – komenda „gdzie wyjadę po pit stopie”",
+"Nowa funkcja: podcięcie (undercut) auta z przodu i zapowiedź, gdzie wyjedzie rywal, który zjeżdża",
+"Nowa funkcja: asystent wjazdu do alei – kiedy hamować, limiter na wjeździe i wyjeździe, ostrzeżenie przed zbyt szybkim wjazdem",
+"Nowa funkcja: kiedy opłaca się zmienić na deszczówki albo slicki, z porównania tempa aut w twojej klasie",
+"Nowa funkcja: „zaznacz to” zapisuje chwilę w Race Control i w pliku do protestu",
+"Wyścig na czas: po zerze na zegarze liczone jest dodatkowe okrążenie (biała flaga dla lidera)",
+"Poprawki: ręczne tankowanie nie jest nadpisywane przy wjeździe, ostrzeżenie o paliwie przy styku, ostrzeżenie o prędkości przy wyjeździe ze stanowiska, bez „Stój!” przy karze przejazdu, kontakty łapane z każdej klatki gry, bezpieczniejszy zapis ustawień i aktualizacji",
+"Mniejsze obciążenie komputera: okienka przerysowują się tylko, gdy coś się zmieni; ukryte okienka nie malują się wcale"
 ],
 "opis_en": [
-"Content no longer spills out of the app window after dragging",
-"Race Control no longer reports a wreck when a car is towed or reset"
+"New: where you'd rejoin after a stop (position, cars ahead and behind, pit time loss) – say “where will I rejoin”",
+"New: undercut on the car ahead, and a call when the car ahead or behind pits telling you where it will rejoin",
+"New: pit entry assistant – braking call, pit limiter reminder at entry and exit, warning when entering too fast",
+"New: when it pays to switch to wets or slicks, from the pace of cars in your class",
+"New: say “mark that” to save the moment in Race Control and in a file for protests",
+"Timed races: one extra lap is counted after the clock hits zero (white flag for the leader)",
+"Fixes: manual fuel orders aren't overwritten on pit entry, fuel warning with marginal fuel, pit exit speeding warning, no “Stop!” on a drive-through, contacts caught from every frame, safer saving of settings and updates",
+"Lower CPU load: overlays repaint only when something changes; hidden overlays don't repaint at all"
 ],
 "pliki": {
 "__pycache__/ai.cpython-312.pyc": [
@@ -15,12 +27,12 @@
 23872
 ],
 "__pycache__/aktualizacja.cpython-312.pyc": [
-"d4dd5d3a8236e3e509830fd4f35b18b69631336a4a8f20df9b61f4c749d2cc7b",
-17008
+"bc8e3668624b7f2e20fca5a9202f5b1fd8a3fcc738145f22100715d863e556ed",
+17511
 ],
 "__pycache__/boks.cpython-312.pyc": [
-"f41c5da4c3d363f2b940ce5f391d5f590dc79991eb995e4b12315c85b9be268f",
-34554
+"1ac733c8897217385547eacd25234c634ad93da4d95661d6d7709db4879ca3d4",
+35015
 ],
 "__pycache__/czytaj.cpython-312.pyc": [
 "8bfae7643425e9abfaff43f65182c2636bd7f02ffb4f447527c9e86d568ec7c9",
@@ -39,28 +51,28 @@
 12533
 ],
 "__pycache__/glos.cpython-312.pyc": [
-"44a55862d031f7ef95dea1e697973cb091717a1672004ddafd640bf22cad5bc7",
-43487
+"f4fce2b84020844285e835458cee5106a3c6625d0dcc4f8ec6eec96e5e539f31",
+43562
 ],
 "__pycache__/info.cpython-312.pyc": [
-"19084dfd0446966ee3357d170e1c25366132960df2107c21e73d60367f38e838",
-5825
+"3289fc51733ce36974b05bd812ddd0b83e3402a6aca1bed95e2e96741d1e85e1",
+6306
 ],
 "__pycache__/inzynier.cpython-312.pyc": [
-"ed9f3fd176ca0a57d6a4d16e4e87e6f518d8dbbb8ecf828106bffca83f5d28ad",
-243820
+"7f45c30e7e99faee565b1273185371c4e42201e6ac9628f449e5ef20e71567bc",
+246364
 ],
 "__pycache__/jezyk.cpython-312.pyc": [
 "0d0375f26d0698cd8cbc6c315ace28b68d090005bf27266a08d84b4fd55181c4",
 4245
 ],
 "__pycache__/komendy.cpython-312.pyc": [
-"e6fdfd64c5d8b9a024c519729a8254883b706b8668a841a3c7b270d6a0403cee",
-17868
+"6ce6bde0e65c35dc982ff995c14135f73a7aaad081d2d35a25d127b41182fd4a",
+18932
 ],
 "__pycache__/kontrola.cpython-312.pyc": [
-"cb8d3f250a08413c88da6c0010211ac50f7dbb29aefc8d75ef832b7ba24150b7",
-47048
+"9a75388428028425b9ae3e94e58637baaf428518b561a4db46c11dc4a31f0050",
+49130
 ],
 "__pycache__/mapa.cpython-312.pyc": [
 "3487bfe935ccf673841efa4dd3f505abf6248abc3435e31a959cd2334d279344",
@@ -79,8 +91,8 @@
 2818
 ],
 "__pycache__/panele.cpython-312.pyc": [
-"cd2377f199efd8635086ca458ec2157eabc074baf2b07bfdedcfb0e0332b2eb0",
-205181
+"b2d0793143ff819789d6c042c350c414a0f8c33c396564135791eb0d05df8740",
+209903
 ],
 "__pycache__/przycisk.cpython-312.pyc": [
 "fa4cd87ebc6b18bd26d2c9968f586fc08181c606b4621f8b7b2b545c060c0c18",
@@ -91,8 +103,8 @@
 35518
 ],
 "__pycache__/silnik.cpython-312.pyc": [
-"dfd015873cda7f7269c37864c03ad829e09cd9191a2aea989482471278654e7e",
-226820
+"21df36e8710fc6eee97f9d6975c0733c0842700f7b07bbde559b8deddb7bbf07",
+234956
 ],
 "__pycache__/spotter.cpython-312.pyc": [
 "5fe5aef0b8b449dfc3a1d92b0fb982469bb87b124e8b9251a3971d14696537c4",
@@ -105,6 +117,10 @@
 "__pycache__/szkody.cpython-312.pyc": [
 "ad41ce5e38724c37c97ef05b6b8cf3ba4b31341f3c447594a2bf01213be268fb",
 25734
+],
+"__pycache__/taktyka.cpython-312.pyc": [
+"17c8260c87d60db66f2cabf22a9bf7c7b4fd708b044491ad0bc5c3b5a8874fcd",
+44079
 ],
 "__pycache__/tor.cpython-312.pyc": [
 "322c4f6b533585a4521d74ae2b8b9a48114949a3d5efaa3bcb7c01304230b0c8",
@@ -119,12 +135,12 @@
 14690
 ],
 "aktualizacja.py": [
-"774d22cb0232f375ef57794f6eead32f0b734692ef20a2b6aa2d115c168cca15",
-7625
+"c45fd7a496e63476d592afdbea28d6b842fa3aa7b7571d77c7a3fced3ecf86f2",
+7973
 ],
 "boks.py": [
-"17be152f775eec8902e5d7b91955d6117eeb7ad0042c229bb966baf4ee4c6552",
-20423
+"37d9d4af8dca7e82283da50ee0e43cfb9507e2afc4314cb625416cebf91acdb8",
+20827
 ],
 "czytaj.py": [
 "a95a9aa228c13f59624952969effe6b9779d58bbd2e27ca8b210d49086183d52",
@@ -143,12 +159,12 @@
 23654
 ],
 "en/__pycache__/aktualizacja.cpython-312.pyc": [
-"b25c6e7c6491e56220259e6f869e81cb78a9e02ba7ec5f7a80b1467331794b47",
-17150
+"add7708f08d860473dfb7ec22974e61d81408de0c834fd112b7bc3066055ee84",
+17653
 ],
 "en/__pycache__/boks.cpython-312.pyc": [
-"154df502566d27b5875c0ddde5ab5de3f686b8e589c12bff7f45feb6acd0ba54",
-34108
+"de70c83b0e8f3f775999294ac7a84c8618b73983cfe1d42149a988dae32d2644",
+34569
 ],
 "en/__pycache__/czytaj.cpython-312.pyc": [
 "d9df0aaf55284b5cdb141dd45f30ace97a69779731add9a3baee90a40ae48292",
@@ -167,28 +183,28 @@
 12076
 ],
 "en/__pycache__/glos.cpython-312.pyc": [
-"8284ba5b2c4aed252b9a99e754ef36e59556c0cd8146584ce2c96053188d127d",
-43295
+"7fb3f2091d888c5965b238a7de442f6a62960c143e6290849292c03e8dd82884",
+43370
 ],
 "en/__pycache__/info.cpython-312.pyc": [
-"8c8a23ad3c67c33a89640af3bb279469082c58c913b13ebca49824fd3a11f2f7",
-5358
+"3cba7c93a59e918b401f6d2900babea16359cf35eacdcf688a4d7cc873c59829",
+5808
 ],
 "en/__pycache__/inzynier.cpython-312.pyc": [
-"139977c390fba731379f79b034c684324c48c25de3060273e07e3b2dec2a4759",
-241384
+"6f9d2e6119b439a8561f2c4ff1831ce58aefa040b15639088475c425ed8cf56d",
+243943
 ],
 "en/__pycache__/jezyk.cpython-312.pyc": [
 "240147da4fb7e4f2dc650036b2b105055bb3e7610469b70f46d245cb7e91b395",
 4075
 ],
 "en/__pycache__/komendy.cpython-312.pyc": [
-"1f97a287cbb4e6479a113327cd988c7f2e113ba4a3786793a9f2e98d669d49c8",
-20310
+"f12250711cffd19712f3bb7704815fea4142d5065cdc826faf023d164339c6b1",
+21263
 ],
 "en/__pycache__/kontrola.cpython-312.pyc": [
-"0aeab767d19474018e99c0b3792bb159f31cba0ec71957904d22856ab0636319",
-47013
+"ee654edfa0dede2cdc296b9d61d75809339c6af651656f7512b107ebafb4957f",
+49085
 ],
 "en/__pycache__/mapa.cpython-312.pyc": [
 "ab9789ff36db2391cbcb722b03e2d03696b7023c18785172046456555b2270d6",
@@ -207,8 +223,8 @@
 2821
 ],
 "en/__pycache__/panele.cpython-312.pyc": [
-"83bfd1f0190438e6e2121ff51b985844d02c1bf524dcd93944b336119050613c",
-204244
+"25cfde5da5e1ea467dccb02240ada9dfdbf0aa785121119cff6d41339f8805cc",
+208967
 ],
 "en/__pycache__/przycisk.cpython-312.pyc": [
 "a8bf4af20ffcf0f4da1b86845d11e8754624349b4602cfe3611cbb4423a74802",
@@ -219,8 +235,8 @@
 35511
 ],
 "en/__pycache__/silnik.cpython-312.pyc": [
-"db82b55cffa0e5ff8aa2639a15e10ecd1b0131aa442a186e621c64ac36959a00",
-225733
+"78e0dd0dfcb54ef46555bce8a401d00113e006867c04d82e083a84356ed1485a",
+233876
 ],
 "en/__pycache__/spotter.cpython-312.pyc": [
 "f73b9a828a3f75ab08a3f378139b635cb1ff98309e46aabfc3dbbb740c232935",
@@ -233,6 +249,10 @@
 "en/__pycache__/szkody.cpython-312.pyc": [
 "601504d40b72e620188d745043075336ffb945dfa296229937e696d3a23d7584",
 25734
+],
+"en/__pycache__/taktyka.cpython-312.pyc": [
+"67bc6d10b8be58ad7aeea5d5ed5d62e59284efaef316f5a14606401ab0ec4137",
+43879
 ],
 "en/__pycache__/tor.cpython-312.pyc": [
 "0ce6c35ec69f1974ee959e6007e6432b9ef6ee8c46626e3d61b9892ecc452d65",
@@ -247,12 +267,12 @@
 14601
 ],
 "en/aktualizacja.py": [
-"f2b1509d99b4fc1ad6a805e0cf9a6e001baa2a156f222ee1bad44d16fea91b2e",
-7673
+"658060a116d64514f92d2c3f220452eeda6f618a2ef5dec7149508d503b5658c",
+8021
 ],
 "en/boks.py": [
-"19def821cab6afb6aa1f6c7f20eb62ffdb126c12b4857c8617a3e93cb95a3e18",
-20329
+"1524db18461951ea12b01dd68d839305fe43a4d79c401a7d7caf769fdb7973d8",
+20733
 ],
 "en/czytaj.py": [
 "292669873d0e5084c6f8fdf42e7d4efce4965c4b33eed463184a01ad6f3ea029",
@@ -271,28 +291,28 @@
 11225
 ],
 "en/glos.py": [
-"b213f66f374d0e4d62c5ddf41bc47052a594b2c0f53696449a81d56dd5de8895",
-24078
+"42b14b909db0af0e6226a3c76984ac2118cfa0f11f309005053ead364fc72384",
+24231
 ],
 "en/info.py": [
-"f8cfb56a7da6b2f517d7cc24135f128a7f8e61a3871945bdd984b2e6b7f72eca",
-4889
+"0c97f21e88a1af319ab03ef17989618a1bbd62407fa273c3a28a71255b505080",
+5395
 ],
 "en/inzynier.py": [
-"5b6eae2ffba3223d7ba5341636eee25d825da9cf5c9dcff762b49c27e3045c72",
-127662
+"8b04fb4545b7f124ea3ac20fd7bdde68c0cc42b27408d81e386ee84c5a40476c",
+129402
 ],
 "en/jezyk.py": [
 "1e5f62170597a77670883f67fad193218e986ad5caf9344314b85241402d540a",
 2226
 ],
 "en/komendy.py": [
-"8b2002fbb7363d3d70482f563067ac293378c26f664edf21ad9597623a7e3a28",
-16376
+"18a5a3a59a6a7c75814fa0da22903b438a07eaad090e12b0c84446274ae1c2c0",
+17263
 ],
 "en/kontrola.py": [
-"7cdd8ebc9d8a914600938de32306d60b8dda4f4fcaffdec05b6becf604701d32",
-26435
+"b30f717191d91278e96112ad26045bf4831fac95a6315b023d02ae1b57fcd24f",
+27599
 ],
 "en/mapa.py": [
 "72d9c1ac18f0d54ffffa38ffaa8e8b7823c46f5a003986d782db79be6bd1a00d",
@@ -311,8 +331,8 @@
 1716
 ],
 "en/panele.py": [
-"1b9cae7382ff9384094a9b60ceadec33ea64e28a5ee9c1e397c70bc75aa82de6",
-111568
+"ea66fb7e6892b905d059bfc0e7637be73b4c5e34819f2c7d98974da039d18d1b",
+113960
 ],
 "en/przycisk.py": [
 "1f5bb654403eac5807ba9d215e7df4c9bc043061e5d18a5e701a9816be71eeec",
@@ -323,8 +343,8 @@
 19010
 ],
 "en/silnik.py": [
-"22e05399563425df711b7e3a12f585c093a6a83f40d9ac09b1bf1de951d54c5f",
-119237
+"de47b7fda6dc7c45361a3a2615f6ab79d984dbb5393b335739b3cdc10e8b8872",
+124569
 ],
 "en/spotter.py": [
 "54bd56aa34360b9a57a63eaee89906116cafddd5d1cd49889de74a4f42243562",
@@ -337,6 +357,10 @@
 "en/szkody.py": [
 "2fafdb03465caa1ad0db097b8a6debd438e2ef25af007c49140bae5c61d7b579",
 13435
+],
+"en/taktyka.py": [
+"fe60635e3672b86821798f503174bb519bf841e644f18c4826a23d86c4bfd24c",
+26834
 ],
 "en/tor.py": [
 "97577df1079bdb1373f03d4ec48151719b2bb636ab13ac582656d945b601626f",
@@ -351,8 +375,8 @@
 11833
 ],
 "glos.py": [
-"740c7e5df9328461f153e0a82826a8cde1356c594d699b496a2e9dcbb394549d",
-24188
+"f8d4977342c0216840e8e79538ece06b5ea94a1c27f09bde82b06fffd458c810",
+24341
 ],
 "glosy/nowe/en_nowe1.json": [
 "b09e77c19b8187a12fc468a6db3bb1531eaf549314c2f220d23f1b8b1677e063",
@@ -379,24 +403,24 @@
 5593634
 ],
 "info.py": [
-"538ac47831b917295bed3bda8a4bcabcb09c6891095b341d606050e31294eb89",
-5143
+"03f29faeda88989aed253af1e2c1786f8970d8ebd3241e273ee8199cf6e5f49a",
+5667
 ],
 "inzynier.py": [
-"0804177a27eff25b03c51679e984a9e842ec5e73535b17109ce3e339336c5a6e",
-128679
+"5a1b346420c9a69901b669e53be59fb5ffad3add38ef8e9a034bff64f8c7a2d7",
+130439
 ],
 "jezyk.py": [
 "915eb87e764dc6679e8f9b2f16240379e734a641365b6632015be35b70b4f260",
 2260
 ],
 "komendy.py": [
-"c06d9fcef2a4c852bc7cdde63ad3af739d8a312e870bb88220899e50ca2bb901",
-14128
+"aa924b002c3304977abf0ae3939c6cfc085c606e4aade74f0e83ecd37e938935",
+15243
 ],
 "kontrola.py": [
-"b70650ba5a990fa740fa335bdc78d6ac84e24ec9371524d78d705abc1123a00f",
-26460
+"be8958dc5b91f7d6fe523fd7d8e28a2da7d530e544868bf6a2d84de3b1dd007a",
+27630
 ],
 "mapa.py": [
 "b29c6da13f719440ccbcfd0e8aa881de5204973550d819cedc384cbba0bc5cf4",
@@ -419,8 +443,8 @@
 1716
 ],
 "panele.py": [
-"9cc831241985dbbc15a4e5601b00a23e3a9f0aff9ac17ef9e5e17e57c839ce59",
-112063
+"444e1ba2cb3f9316cedf44fd8497d8365e98040f854ea4389514773ba4562e0d",
+114460
 ],
 "przycisk.py": [
 "f1e6943d343b1a5631f63540496a1e2aa77542649a4ebce6ceb613cdb8211f20",
@@ -431,8 +455,8 @@
 19013
 ],
 "silnik.py": [
-"c533449a0e2e421f84efa0e03e8ac399d9b83f019e1d0280160107c019dec6d3",
-119773
+"e242025963b16abf4c8017031fc0f158ca40d476d24ab6ed1775d9ea3709cebc",
+125098
 ],
 "spotter.py": [
 "7f8a9991e794b47e004abc165909a5ffa107dc3beaefb4f6788853c3468ca6ff",
@@ -445,6 +469,10 @@
 "szkody.py": [
 "22363e5f74d7fa60bbe95bc9b41ee7dc070c626d662fc3aeb53a358f9e48fddc",
 13443
+],
+"taktyka.py": [
+"7ab28c7eb1d084fe2d2d3dbce59831f43b051e1024a0d4310e7d4a4b4bc006e4",
+27009
 ],
 "tor.py": [
 "97577df1079bdb1373f03d4ec48151719b2bb636ab13ac582656d945b601626f",
