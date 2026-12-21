@@ -1,11 +1,11 @@
 {
-"wersja": "1.12.3",
+"wersja": "1.12.4",
 "baza": 1,
 "opis": [
-"Kompakt: opona jak w klasycznym wyglądzie (D sucha, W mokra) z numerem okrążenia w stincie"
+"Kompakt: zaokrąglone rogi wszystkich okienek, jak w kalkulatorze paliwa"
 ],
 "opis_en": [
-"Compact: tire icon as in the Classic style (D dry, W wet) with the lap of the stint"
+"Compact: rounded corners on all overlays, like the fuel calculator"
 ],
 "pliki": {
 "__pycache__/ai.cpython-312.pyc": [
@@ -13,7 +13,7 @@
 23872
 ],
 "__pycache__/aktualizacja.cpython-312.pyc": [
-"cf0edeaaab573e0cdb4fc41741e158db283a0af0537a651636bed6f00be6feb9",
+"fda12976b45fde97d845d986e09b345e88ae6e7ec28e3fe6ddbdf2a9a62c00f7",
 17511
 ],
 "__pycache__/boks.cpython-312.pyc": [
@@ -65,8 +65,8 @@
 10551
 ],
 "__pycache__/motyw.cpython-312.pyc": [
-"f2fdb6703e59337f8ba88be11d8aa7a4cfd3ffbbe69b8ea079d3d767337997ee",
-54472
+"1149d117ffb3583fe6af8f38bdc0514cfb1c7e9a786fc0c102c9f5eaf55f7b71",
+54749
 ],
 "__pycache__/nadwozia.cpython-312.pyc": [
 "e49c498a2017491a3113a705b02a8dab71f12c2f3ad9f98c7d379f52aee88b32",
@@ -125,7 +125,7 @@
 14690
 ],
 "aktualizacja.py": [
-"80ed8ce1c4432808d336a4eb5d6e57ac3e20447245d05e0d5570ee7f76328433",
+"223071704d2ef3b3579aaebe5a7eb7d01e78816f8ebb0a79102907bfdee0448d",
 7973
 ],
 "boks.py": [
@@ -149,7 +149,7 @@
 23654
 ],
 "en/__pycache__/aktualizacja.cpython-312.pyc": [
-"ac5090098b78df17ba90f0d6a18ea3d4ddba525d6aeb6d9968f1a81324e9211c",
+"81581004ea49c474d0dd829f0a0735fa9b1025c639db6b330e98221c56fa4c29",
 17653
 ],
 "en/__pycache__/boks.cpython-312.pyc": [
@@ -201,8 +201,8 @@
 10618
 ],
 "en/__pycache__/motyw.cpython-312.pyc": [
-"4e3f8a637179c2cd7ee7ebca42a4e221b3497e8bfa1a21538af810c0c92e30c7",
-54439
+"277e1b1936b137749b317cb3452f1a47a2f05c5582b36efc6aaf60413665b2d4",
+54716
 ],
 "en/__pycache__/nadwozia.cpython-312.pyc": [
 "1df802728a0cdb183cc13c6e0020401b233e6c2cf44108f29fd699cd848cf6f1",
@@ -261,7 +261,7 @@
 14601
 ],
 "en/aktualizacja.py": [
-"4bc79b8bb767a2946cb71e90bf9a85ad847353aa22d77c736338dd8bcb7d9522",
+"5a4ee8e44df6bde1c5a5fb6c68e24998feafc1b70d3ab562655b4b8144ff7b3f",
 8021
 ],
 "en/boks.py": [
@@ -313,8 +313,8 @@
 5338
 ],
 "en/motyw.py": [
-"69e661264fcd6f1d22e9cbb063d36fa8df0ae655cda3d1007eaa684e8c1d0157",
-27573
+"2e91a476653e8a2fcb2d6ae92585ff7a6ebe0327d5a201b92992c6b5895ac727",
+27755
 ],
 "en/nadwozia.py": [
 "76d94be919a94d71549ba21c112720b44dd263ebf798f5785abd9d02c8780e49",
@@ -433,8 +433,8 @@
 1313590
 ],
 "motyw.py": [
-"f48f689eb72e6bd148321897266614dd034fd8f77a59fce5aa01555f53677507",
-27589
+"e3dd8aa34106b7934f04d47d5e94f7a319fc8c39c6acf1a1740464cf664dfe2e",
+27771
 ],
 "nadwozia.py": [
 "76d94be919a94d71549ba21c112720b44dd263ebf798f5785abd9d02c8780e49",
