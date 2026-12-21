@@ -1,11 +1,11 @@
 {
-"wersja": "1.11.3",
+"wersja": "1.11.4",
 "baza": 1,
 "opis": [
-"Gdy kierowca mówi na czacie głosowym, zamiast jego numeru auta w Relative i Wynikach pokazuje się głośnik"
+"Głośnik przy kierowcy, który mówi na czacie głosowym, pokazuje się teraz w miejscu pozycji"
 ],
 "opis_en": [
-"When a driver talks on voice chat, a speaker replaces their car number in Relative and Standings"
+"The speaker for a driver talking on voice chat now replaces their position"
 ],
 "pliki": {
 "__pycache__/ai.cpython-312.pyc": [
@@ -13,7 +13,7 @@
 23872
 ],
 "__pycache__/aktualizacja.cpython-312.pyc": [
-"dbb4968dd8fca3d6ac69ba6ac748a32b404c64c1c3a828f9dfe7b8680e9a5de9",
+"175cb9e90f87244caf4b74d9d02e6157eab86f595822b6b2de95e8e63b7bf11b",
 17511
 ],
 "__pycache__/boks.cpython-312.pyc": [
@@ -77,8 +77,8 @@
 2818
 ],
 "__pycache__/panele.cpython-312.pyc": [
-"dac20c6b27ae06b92f6c58ef889c925a6fb03d1a4f2a5c6b9c1de81ea63fcea3",
-211327
+"d334c682680878480995f77f20822ba544a82010bae3a3d27d849e44b5399475",
+211354
 ],
 "__pycache__/przycisk.cpython-312.pyc": [
 "fa4cd87ebc6b18bd26d2c9968f586fc08181c606b4621f8b7b2b545c060c0c18",
@@ -121,7 +121,7 @@
 14690
 ],
 "aktualizacja.py": [
-"0e7f8b95022209d0baa7b1cc5a0b5d310f70c900a32def40f3f8bec4435f2ff1",
+"54684235608e61d36f6ef4e2cd8dd73564d93e73dfffade3c7003d7a285c76f5",
 7973
 ],
 "boks.py": [
@@ -145,7 +145,7 @@
 23654
 ],
 "en/__pycache__/aktualizacja.cpython-312.pyc": [
-"abb81bbe064814cef3c17533e9d1667a7ea30fe33697af98575dedb1d37b84b4",
+"69948f0c9b5ad3b2b674ad47fac2f208123c3c6448a79954df973aebe3f3e600",
 17653
 ],
 "en/__pycache__/boks.cpython-312.pyc": [
@@ -209,8 +209,8 @@
 2821
 ],
 "en/__pycache__/panele.cpython-312.pyc": [
-"a0924b1047c7b6316f44b7cfb7f91faed0b0ac03b575ebe7dca2f71bb5b81e7c",
-210391
+"bbc6c0d87df0b8b3fa8feca7dcb42c239d1604958a5f9ece6bc51554c3ad5132",
+210418
 ],
 "en/__pycache__/przycisk.cpython-312.pyc": [
 "a8bf4af20ffcf0f4da1b86845d11e8754624349b4602cfe3611cbb4423a74802",
@@ -253,7 +253,7 @@
 14601
 ],
 "en/aktualizacja.py": [
-"30e72c5027e7a4f80eb3ae4e5a321c71df2c684e1c1c74e3e1b526de014de0d7",
+"c082d06499903030c25d84065baae38d3a645f3f0058bcffd27438fcf0d75934",
 8021
 ],
 "en/boks.py": [
@@ -317,8 +317,8 @@
 1716
 ],
 "en/panele.py": [
-"0ec936e5ef14659002e1ad91d2fd6609d90eec44a2c2af4a91314e687dc59ff6",
-114888
+"981eeae6aba510d0f094198885ce08802dc053aea31aeda197ba5b0a0186f387",
+114885
 ],
 "en/przycisk.py": [
 "1f5bb654403eac5807ba9d215e7df4c9bc043061e5d18a5e701a9816be71eeec",
@@ -429,8 +429,8 @@
 1716
 ],
 "panele.py": [
-"ffa58ea3944ffc4502d3be0d08364ab7eaa1ce9c97590154fb479acac1fb2eb5",
-115388
+"5820d590c0050b06932720a37c0c5748b244befe518a7936c40712cd6c0be4a8",
+115385
 ],
 "przycisk.py": [
 "f1e6943d343b1a5631f63540496a1e2aa77542649a4ebce6ceb613cdb8211f20",
