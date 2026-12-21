@@ -1,11 +1,13 @@
 {
-"wersja": "1.11.1",
+"wersja": "1.11.2",
 "baza": 1,
 "opis": [
-"Ikonka głośnika w Relative i Wynikach przy kierowcy, który właśnie mówi na czacie głosowym"
+"Ikonka głośnika w Relative i Wynikach przy kierowcy, który właśnie mówi na czacie głosowym",
+"Osobny przełącznik: przewidywane zmiany SR i iRatingu w ramce licencji (Relative i Wyniki)"
 ],
 "opis_en": [
-"Speaker icon in Relative and Standings next to the driver talking on voice chat"
+"Speaker icon in Relative and Standings next to the driver talking on voice chat",
+"Separate toggle for predicted SR and iRating changes in the license frame (Relative and Standings)"
 ],
 "pliki": {
 "__pycache__/ai.cpython-312.pyc": [
@@ -13,7 +15,7 @@
 23872
 ],
 "__pycache__/aktualizacja.cpython-312.pyc": [
-"9bd7b88bd16b4d83cb6439985b896142b69b7b84bf620b468a298c1a01e67a07",
+"0566f1ac84ef64150f1dbacb3dd1aa974fc2447977a075a08532392fbe9c45d9",
 17511
 ],
 "__pycache__/boks.cpython-312.pyc": [
@@ -45,8 +47,8 @@
 6353
 ],
 "__pycache__/inzynier.cpython-312.pyc": [
-"1de1ec55630c0ddadc9552f5bcd85248f6b3e48f3e971ae1bcf41015f5f307ec",
-246376
+"545538af5f8e3639059f568afdfbbbadfc4fa91b2e37af70e3d7c130114b3349",
+246501
 ],
 "__pycache__/jezyk.cpython-312.pyc": [
 "0d0375f26d0698cd8cbc6c315ace28b68d090005bf27266a08d84b4fd55181c4",
@@ -77,8 +79,8 @@
 2818
 ],
 "__pycache__/panele.cpython-312.pyc": [
-"635faa9bbcd803d4493d1013bf3890b1db26a9c58a73b91f0e4ea49ee2783bfa",
-211235
+"d461119c8889618186c0ed6b74f4b00a041b1da5098442aefb2135784fdfc7ae",
+211356
 ],
 "__pycache__/przycisk.cpython-312.pyc": [
 "fa4cd87ebc6b18bd26d2c9968f586fc08181c606b4621f8b7b2b545c060c0c18",
@@ -121,7 +123,7 @@
 14690
 ],
 "aktualizacja.py": [
-"43f1075577c4ca74a27e907ffb30153ea282bc11b613d96287a27a1ffb4fedd9",
+"086eb248d45f6b59cbd2dba0c87915c93f6a80a19415f8c5c94fc975bf5bd0b0",
 7973
 ],
 "boks.py": [
@@ -145,7 +147,7 @@
 23654
 ],
 "en/__pycache__/aktualizacja.cpython-312.pyc": [
-"92ede5d55e5c303d02a8253f6e62d64803d1d03aa62d8fe17cc37231ebef73e6",
+"8a886f639228447705eed478450fa68c8d8a888b5db33d71f9ee8cbd01f47d5e",
 17653
 ],
 "en/__pycache__/boks.cpython-312.pyc": [
@@ -177,8 +179,8 @@
 5852
 ],
 "en/__pycache__/inzynier.cpython-312.pyc": [
-"677b30111d30d13814357607b80b9460bbfd0d64e7961b7d709620d4c08fa972",
-243955
+"af8c10ec6a56c4a0a1976d7edd87c4b0bfc75143b0684270bd21f200db6ad080",
+244088
 ],
 "en/__pycache__/jezyk.cpython-312.pyc": [
 "240147da4fb7e4f2dc650036b2b105055bb3e7610469b70f46d245cb7e91b395",
@@ -209,8 +211,8 @@
 2821
 ],
 "en/__pycache__/panele.cpython-312.pyc": [
-"68fd5cb30e465f7213ad50d0a064e5661c93e329f8620d40e28656f3ed85f37e",
-210299
+"7c5fc9aeaefd80351d1051357e1301a5be51b6ae2280bc992aad14fb401a2fe1",
+210420
 ],
 "en/__pycache__/przycisk.cpython-312.pyc": [
 "a8bf4af20ffcf0f4da1b86845d11e8754624349b4602cfe3611cbb4423a74802",
@@ -253,7 +255,7 @@
 14601
 ],
 "en/aktualizacja.py": [
-"92a543975dcd96ce12dd0d2a5323f378dff0d51b05460581c929ad2d34fc4775",
+"05799f0fe668f50d66c5fa691e1710d051452d80ddeae86128887cb57f131db5",
 8021
 ],
 "en/boks.py": [
@@ -285,8 +287,8 @@
 5448
 ],
 "en/inzynier.py": [
-"3b9cb075284d5d1b5b1fe1917471236a9aebd2e44aeb58ae6dbde2e7bb0c44cc",
-129420
+"3ec4c406f8a9af404bb2410404e0a72be95c171da4d799da36f24b03bfca23fb",
+129543
 ],
 "en/jezyk.py": [
 "1e5f62170597a77670883f67fad193218e986ad5caf9344314b85241402d540a",
@@ -317,8 +319,8 @@
 1716
 ],
 "en/panele.py": [
-"d8c082b4ae6f79af0577ddef7c6bab8c3ab00a3f07ce5224025a095f0ef3692a",
-114797
+"879fb6a9c943e1caae03b232d202ad837517e51443bfe804d5d4dc9ab90a5a2a",
+114866
 ],
 "en/przycisk.py": [
 "1f5bb654403eac5807ba9d215e7df4c9bc043061e5d18a5e701a9816be71eeec",
@@ -393,8 +395,8 @@
 5720
 ],
 "inzynier.py": [
-"ece407439d270366f178c26b8337ac7a10c89357f5ccdf4b2a5794a05cd5f3ba",
-130457
+"f8f0ee833f80912e56e39dd3d1075b34aded8568045f6332a93d5ae72a28fbb2",
+130569
 ],
 "jezyk.py": [
 "915eb87e764dc6679e8f9b2f16240379e734a641365b6632015be35b70b4f260",
@@ -429,8 +431,8 @@
 1716
 ],
 "panele.py": [
-"28f065429227ebff94b382c9f40cc174340351720e26bdf9c22f394c9fc8208a",
-115297
+"a3845d19d8168672ea6b05be4c7dac722fdc434f885e989730255677a6bf4216",
+115366
 ],
 "przycisk.py": [
 "f1e6943d343b1a5631f63540496a1e2aa77542649a4ebce6ceb613cdb8211f20",
