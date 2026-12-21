@@ -1,11 +1,11 @@
 {
-"wersja": "1.13.1",
+"wersja": "1.13.2",
 "baza": 1,
 "opis": [
-"Tracker incydentów pojawia się 100 m przed wypadkiem (do ustawienia od 50 do 300 m)"
+"Kompakt: kolory licencji jak w wyglądzie Flat; nazwisko na czerwono, gdy auto jest okrążenie przed tobą, na niebiesko, gdy okrążenie za tobą, przygaszone w alei"
 ],
 "opis_en": [
-"The incident tracker appears 100 m before the incident (adjustable from 50 to 300 m)"
+"Compact: Flat-style license colors; name in red when the car is a lap ahead, blue when a lap behind, dimmed in the pit lane"
 ],
 "pliki": {
 "__pycache__/ai.cpython-312.pyc": [
@@ -13,7 +13,7 @@
 23872
 ],
 "__pycache__/aktualizacja.cpython-312.pyc": [
-"531b46453c59a85d4607c2e7bdb8fa115acd9441208521b3a96a7aa52d89abbf",
+"ae8840520d1f4ca24fcd985155190843b2438725730045d650459fe6510fca50",
 17511
 ],
 "__pycache__/boks.cpython-312.pyc": [
@@ -65,8 +65,8 @@
 10551
 ],
 "__pycache__/motyw.cpython-312.pyc": [
-"1149d117ffb3583fe6af8f38bdc0514cfb1c7e9a786fc0c102c9f5eaf55f7b71",
-54749
+"63279de22f809cab9c971621aca3bed783a8fac6bc3eff57abf8498e6ef32814",
+55602
 ],
 "__pycache__/nadwozia.cpython-312.pyc": [
 "e49c498a2017491a3113a705b02a8dab71f12c2f3ad9f98c7d379f52aee88b32",
@@ -125,7 +125,7 @@
 14690
 ],
 "aktualizacja.py": [
-"7561915cfefaa11d3a68e32342d83e1240dca2d8a859c023794cd5830d181d9b",
+"8c85e1424050ad154f136318dd1d906ee9fc44a2492dd1aaebd12147a7d534d8",
 7973
 ],
 "boks.py": [
@@ -149,7 +149,7 @@
 23654
 ],
 "en/__pycache__/aktualizacja.cpython-312.pyc": [
-"e9a30627c57587d016ccc97106542a3e8be41032e537a1a911e7329d0bf1d63b",
+"61a618109f3f0ddc7cb3f2c4853bc6ba4a1750f26890a90c593e74edc444dd9c",
 17653
 ],
 "en/__pycache__/boks.cpython-312.pyc": [
@@ -201,8 +201,8 @@
 10618
 ],
 "en/__pycache__/motyw.cpython-312.pyc": [
-"277e1b1936b137749b317cb3452f1a47a2f05c5582b36efc6aaf60413665b2d4",
-54716
+"32da5f4c4d089094665a7b730c26971a44d0cf4aef60f1a391461e9a7fd21b11",
+55569
 ],
 "en/__pycache__/nadwozia.cpython-312.pyc": [
 "1df802728a0cdb183cc13c6e0020401b233e6c2cf44108f29fd699cd848cf6f1",
@@ -261,7 +261,7 @@
 14601
 ],
 "en/aktualizacja.py": [
-"f8a3fb041983b503391663655cfdcfce69532615837d7c6df4c54c22d941ffee",
+"5183595e595366000da85bb9cb0e596dea6b18bb905e12ca38b5bbb91af4ccf1",
 8021
 ],
 "en/boks.py": [
@@ -313,8 +313,8 @@
 5338
 ],
 "en/motyw.py": [
-"2e91a476653e8a2fcb2d6ae92585ff7a6ebe0327d5a201b92992c6b5895ac727",
-27755
+"901920f715ef52d4fbf06460c7b5830d1feeb00d904ce26c7b84c2a378e00f47",
+28439
 ],
 "en/nadwozia.py": [
 "76d94be919a94d71549ba21c112720b44dd263ebf798f5785abd9d02c8780e49",
@@ -433,8 +433,8 @@
 1313590
 ],
 "motyw.py": [
-"e3dd8aa34106b7934f04d47d5e94f7a319fc8c39c6acf1a1740464cf664dfe2e",
-27771
+"ad55e183c48b041f2840897cc0258e2ff95af71c239dc16848877417093b3db8",
+28455
 ],
 "nadwozia.py": [
 "76d94be919a94d71549ba21c112720b44dd263ebf798f5785abd9d02c8780e49",
