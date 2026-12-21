@@ -1,25 +1,11 @@
 {
-"wersja": "1.11.0",
+"wersja": "1.11.1",
 "baza": 1,
 "opis": [
-"Nowa funkcja: gdzie wyjedziesz po postoju (pozycja, kto przed i za tobą, strata na postój) – komenda „gdzie wyjadę po pit stopie”",
-"Nowa funkcja: podcięcie (undercut) auta z przodu i zapowiedź, gdzie wyjedzie rywal, który zjeżdża",
-"Nowa funkcja: asystent wjazdu do alei – kiedy hamować, limiter na wjeździe i wyjeździe, ostrzeżenie przed zbyt szybkim wjazdem",
-"Nowa funkcja: kiedy opłaca się zmienić na deszczówki albo slicki, z porównania tempa aut w twojej klasie",
-"Nowa funkcja: „zaznacz to” zapisuje chwilę w Race Control i w pliku do protestu",
-"Wyścig na czas: po zerze na zegarze liczone jest dodatkowe okrążenie (biała flaga dla lidera)",
-"Poprawki: ręczne tankowanie nie jest nadpisywane przy wjeździe, ostrzeżenie o paliwie przy styku, ostrzeżenie o prędkości przy wyjeździe ze stanowiska, bez „Stój!” przy karze przejazdu, kontakty łapane z każdej klatki gry, bezpieczniejszy zapis ustawień i aktualizacji",
-"Mniejsze obciążenie komputera: okienka przerysowują się tylko, gdy coś się zmieni; ukryte okienka nie malują się wcale"
+"Ikonka głośnika w Relative i Wynikach przy kierowcy, który właśnie mówi na czacie głosowym"
 ],
 "opis_en": [
-"New: where you'd rejoin after a stop (position, cars ahead and behind, pit time loss) – say “where will I rejoin”",
-"New: undercut on the car ahead, and a call when the car ahead or behind pits telling you where it will rejoin",
-"New: pit entry assistant – braking call, pit limiter reminder at entry and exit, warning when entering too fast",
-"New: when it pays to switch to wets or slicks, from the pace of cars in your class",
-"New: say “mark that” to save the moment in Race Control and in a file for protests",
-"Timed races: one extra lap is counted after the clock hits zero (white flag for the leader)",
-"Fixes: manual fuel orders aren't overwritten on pit entry, fuel warning with marginal fuel, pit exit speeding warning, no “Stop!” on a drive-through, contacts caught from every frame, safer saving of settings and updates",
-"Lower CPU load: overlays repaint only when something changes; hidden overlays don't repaint at all"
+"Speaker icon in Relative and Standings next to the driver talking on voice chat"
 ],
 "pliki": {
 "__pycache__/ai.cpython-312.pyc": [
@@ -27,7 +13,7 @@
 23872
 ],
 "__pycache__/aktualizacja.cpython-312.pyc": [
-"bc8e3668624b7f2e20fca5a9202f5b1fd8a3fcc738145f22100715d863e556ed",
+"9bd7b88bd16b4d83cb6439985b896142b69b7b84bf620b468a298c1a01e67a07",
 17511
 ],
 "__pycache__/boks.cpython-312.pyc": [
@@ -55,12 +41,12 @@
 43562
 ],
 "__pycache__/info.cpython-312.pyc": [
-"3289fc51733ce36974b05bd812ddd0b83e3402a6aca1bed95e2e96741d1e85e1",
-6306
+"cd75da13aa5cb576206d24f3757652c1a5c6b798bcb2fbbad1fcc15b55c10bb0",
+6353
 ],
 "__pycache__/inzynier.cpython-312.pyc": [
-"7f45c30e7e99faee565b1273185371c4e42201e6ac9628f449e5ef20e71567bc",
-246364
+"1de1ec55630c0ddadc9552f5bcd85248f6b3e48f3e971ae1bcf41015f5f307ec",
+246376
 ],
 "__pycache__/jezyk.cpython-312.pyc": [
 "0d0375f26d0698cd8cbc6c315ace28b68d090005bf27266a08d84b4fd55181c4",
@@ -91,8 +77,8 @@
 2818
 ],
 "__pycache__/panele.cpython-312.pyc": [
-"b2d0793143ff819789d6c042c350c414a0f8c33c396564135791eb0d05df8740",
-209903
+"635faa9bbcd803d4493d1013bf3890b1db26a9c58a73b91f0e4ea49ee2783bfa",
+211235
 ],
 "__pycache__/przycisk.cpython-312.pyc": [
 "fa4cd87ebc6b18bd26d2c9968f586fc08181c606b4621f8b7b2b545c060c0c18",
@@ -103,8 +89,8 @@
 35518
 ],
 "__pycache__/silnik.cpython-312.pyc": [
-"21df36e8710fc6eee97f9d6975c0733c0842700f7b07bbde559b8deddb7bbf07",
-234956
+"f43aec5fa537fc3a5d19332b28c9162c1936df8764f2f08967ef8acd9c5373b6",
+235343
 ],
 "__pycache__/spotter.cpython-312.pyc": [
 "5fe5aef0b8b449dfc3a1d92b0fb982469bb87b124e8b9251a3971d14696537c4",
@@ -135,7 +121,7 @@
 14690
 ],
 "aktualizacja.py": [
-"c45fd7a496e63476d592afdbea28d6b842fa3aa7b7571d77c7a3fced3ecf86f2",
+"43f1075577c4ca74a27e907ffb30153ea282bc11b613d96287a27a1ffb4fedd9",
 7973
 ],
 "boks.py": [
@@ -159,7 +145,7 @@
 23654
 ],
 "en/__pycache__/aktualizacja.cpython-312.pyc": [
-"add7708f08d860473dfb7ec22974e61d81408de0c834fd112b7bc3066055ee84",
+"92ede5d55e5c303d02a8253f6e62d64803d1d03aa62d8fe17cc37231ebef73e6",
 17653
 ],
 "en/__pycache__/boks.cpython-312.pyc": [
@@ -187,12 +173,12 @@
 43370
 ],
 "en/__pycache__/info.cpython-312.pyc": [
-"3cba7c93a59e918b401f6d2900babea16359cf35eacdcf688a4d7cc873c59829",
-5808
+"28c24c45fb955905860bfb0224d33aa53a51e344454bc3a5ef7c37b072de0729",
+5852
 ],
 "en/__pycache__/inzynier.cpython-312.pyc": [
-"6f9d2e6119b439a8561f2c4ff1831ce58aefa040b15639088475c425ed8cf56d",
-243943
+"677b30111d30d13814357607b80b9460bbfd0d64e7961b7d709620d4c08fa972",
+243955
 ],
 "en/__pycache__/jezyk.cpython-312.pyc": [
 "240147da4fb7e4f2dc650036b2b105055bb3e7610469b70f46d245cb7e91b395",
@@ -223,8 +209,8 @@
 2821
 ],
 "en/__pycache__/panele.cpython-312.pyc": [
-"25cfde5da5e1ea467dccb02240ada9dfdbf0aa785121119cff6d41339f8805cc",
-208967
+"68fd5cb30e465f7213ad50d0a064e5661c93e329f8620d40e28656f3ed85f37e",
+210299
 ],
 "en/__pycache__/przycisk.cpython-312.pyc": [
 "a8bf4af20ffcf0f4da1b86845d11e8754624349b4602cfe3611cbb4423a74802",
@@ -235,8 +221,8 @@
 35511
 ],
 "en/__pycache__/silnik.cpython-312.pyc": [
-"78e0dd0dfcb54ef46555bce8a401d00113e006867c04d82e083a84356ed1485a",
-233876
+"1ec9ed0179d7d6ee6a8b62d0f58af008a72c195eccde56ee9dafec949f7d75aa",
+234263
 ],
 "en/__pycache__/spotter.cpython-312.pyc": [
 "f73b9a828a3f75ab08a3f378139b635cb1ff98309e46aabfc3dbbb740c232935",
@@ -267,7 +253,7 @@
 14601
 ],
 "en/aktualizacja.py": [
-"658060a116d64514f92d2c3f220452eeda6f618a2ef5dec7149508d503b5658c",
+"92a543975dcd96ce12dd0d2a5323f378dff0d51b05460581c929ad2d34fc4775",
 8021
 ],
 "en/boks.py": [
@@ -295,12 +281,12 @@
 24231
 ],
 "en/info.py": [
-"0c97f21e88a1af319ab03ef17989618a1bbd62407fa273c3a28a71255b505080",
-5395
+"229235959d60f42f0b875a3cd29a66b3b7e77d1e76b7efdf42ef97bc0f6b737f",
+5448
 ],
 "en/inzynier.py": [
-"8b04fb4545b7f124ea3ac20fd7bdde68c0cc42b27408d81e386ee84c5a40476c",
-129402
+"3b9cb075284d5d1b5b1fe1917471236a9aebd2e44aeb58ae6dbde2e7bb0c44cc",
+129420
 ],
 "en/jezyk.py": [
 "1e5f62170597a77670883f67fad193218e986ad5caf9344314b85241402d540a",
@@ -331,8 +317,8 @@
 1716
 ],
 "en/panele.py": [
-"ea66fb7e6892b905d059bfc0e7637be73b4c5e34819f2c7d98974da039d18d1b",
-113960
+"d8c082b4ae6f79af0577ddef7c6bab8c3ab00a3f07ce5224025a095f0ef3692a",
+114797
 ],
 "en/przycisk.py": [
 "1f5bb654403eac5807ba9d215e7df4c9bc043061e5d18a5e701a9816be71eeec",
@@ -343,8 +329,8 @@
 19010
 ],
 "en/silnik.py": [
-"de47b7fda6dc7c45361a3a2615f6ab79d984dbb5393b335739b3cdc10e8b8872",
-124569
+"0796b4b8bee3db4ca30d70c59401c2ddbbab8f1e12e9c238d8637cdde6421636",
+124962
 ],
 "en/spotter.py": [
 "54bd56aa34360b9a57a63eaee89906116cafddd5d1cd49889de74a4f42243562",
@@ -403,12 +389,12 @@
 5593634
 ],
 "info.py": [
-"03f29faeda88989aed253af1e2c1786f8970d8ebd3241e273ee8199cf6e5f49a",
-5667
+"b54667c2180e604356e7dc53fa52f379614adf7929e3673749888b4dffd61ebc",
+5720
 ],
 "inzynier.py": [
-"5a1b346420c9a69901b669e53be59fb5ffad3add38ef8e9a034bff64f8c7a2d7",
-130439
+"ece407439d270366f178c26b8337ac7a10c89357f5ccdf4b2a5794a05cd5f3ba",
+130457
 ],
 "jezyk.py": [
 "915eb87e764dc6679e8f9b2f16240379e734a641365b6632015be35b70b4f260",
@@ -443,8 +429,8 @@
 1716
 ],
 "panele.py": [
-"444e1ba2cb3f9316cedf44fd8497d8365e98040f854ea4389514773ba4562e0d",
-114460
+"28f065429227ebff94b382c9f40cc174340351720e26bdf9c22f394c9fc8208a",
+115297
 ],
 "przycisk.py": [
 "f1e6943d343b1a5631f63540496a1e2aa77542649a4ebce6ceb613cdb8211f20",
@@ -455,8 +441,8 @@
 19013
 ],
 "silnik.py": [
-"e242025963b16abf4c8017031fc0f158ca40d476d24ab6ed1775d9ea3709cebc",
-125098
+"31e87e9047326174be1a6bc6f56d5459c25dcc75be3848cbd466039b1e45bab5",
+125491
 ],
 "spotter.py": [
 "7f8a9991e794b47e004abc165909a5ffa107dc3beaefb4f6788853c3468ca6ff",
