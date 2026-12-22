@@ -1,13 +1,11 @@
 {
-"wersja": "1.19.1",
+"wersja": "1.19.2",
 "baza": 1,
 "opis": [
-"Wyniki w treningu i kwalifikacjach: auto nie dostaje już czasu lidera zamiast własnego, więc wolniejszy kierowca nie wskakuje na P1.",
-"Nowy kierowca, który dostał numer po kimś, kto wyszedł, nie dziedziczy jego czasów."
+"Naprawione Wyniki: ostatni kierowca w tabeli dostawał najlepszy czas lidera i wskakiwał na początek."
 ],
 "opis_en": [
-"Standings in practice and qualifying: a car no longer gets the leader's time instead of its own, so a slower driver does not jump to P1.",
-"A new driver who takes the slot of someone who left no longer inherits their times."
+"Standings fixed: the last driver in the table was given the leader's best time and jumped to the top."
 ],
 "pliki": {
 "__pycache__/ai.cpython-312.pyc": [
@@ -15,7 +13,7 @@
 23872
 ],
 "__pycache__/aktualizacja.cpython-312.pyc": [
-"353387e76dc8fbd00208fbe0c94a6601cddd29e8f90e000c47c2b739df2d09f9",
+"adc70998a152043b3406d9339d52a70a19c59ee89e6041dfbd3b387d7b3c17c0",
 17511
 ],
 "__pycache__/boks.cpython-312.pyc": [
@@ -111,8 +109,8 @@
 44867
 ],
 "__pycache__/silnik.cpython-312.pyc": [
-"5d5e35b94789daefb8d89b130eb7eadfb667093ad1dabb42174946c792c15cdf",
-243742
+"f615fe569770725ed3f52ee108ba95232f5f45957d81dd2fbbce9d86e54dbfb8",
+243831
 ],
 "__pycache__/spotter.cpython-312.pyc": [
 "5fe5aef0b8b449dfc3a1d92b0fb982469bb87b124e8b9251a3971d14696537c4",
@@ -143,7 +141,7 @@
 14690
 ],
 "aktualizacja.py": [
-"c758f2a266be9b981ac7c1ba5546bdd6763095f1049922a76f47f74d0038829a",
+"982565bdf4fe7f8a28aec19f17266726b8d44b43010fb1a706f0bc3e924bf7f5",
 7973
 ],
 "boks.py": [
@@ -291,7 +289,7 @@
 23654
 ],
 "en/__pycache__/aktualizacja.cpython-312.pyc": [
-"fa380d5a811eff925cf0dc6140e1a747a91f0134a6c937c4c9c8e4d7028b85c8",
+"2b5e97fceacf1f07875e74d8e5d8a68a57124131c55180fa88d1603aaac468f0",
 17653
 ],
 "en/__pycache__/boks.cpython-312.pyc": [
@@ -387,8 +385,8 @@
 44854
 ],
 "en/__pycache__/silnik.cpython-312.pyc": [
-"3b7e9b7134b2940dad98685c17ba8b233ae4c3a8b03bed95376b0f477b4f4af5",
-242595
+"210f491fb90864fc002bd67a31e161d4b5228db1453c4b06b004b6d6a645fffe",
+242684
 ],
 "en/__pycache__/spotter.cpython-312.pyc": [
 "f73b9a828a3f75ab08a3f378139b635cb1ff98309e46aabfc3dbbb740c232935",
@@ -419,7 +417,7 @@
 14601
 ],
 "en/aktualizacja.py": [
-"0d57cddfb8ed4410b67075d3b7a5e38337a0fd082dbd770a1a35167e86740514",
+"61349cb55d591578a9d0c42cd78695c878e245004e285f6d1f0d36ce07e72b9f",
 8021
 ],
 "en/boks.py": [
@@ -515,8 +513,8 @@
 24253
 ],
 "en/silnik.py": [
-"1015e53ec34827cc447b52639690609eec053162511c3e6770a0e69c6013c01d",
-129390
+"ca0a790a6f2d11128a4e9512335b1a6a8d82459c5336f44424c6d9464d577e6c",
+129538
 ],
 "en/spotter.py": [
 "54bd56aa34360b9a57a63eaee89906116cafddd5d1cd49889de74a4f42243562",
@@ -655,8 +653,8 @@
 24259
 ],
 "silnik.py": [
-"d89b64b76c1fac4d2391ce2e66d9ce79e7c3c809869cff0b4455598cdffb0cb4",
-129937
+"f9416e8817cdcfc4c0e4b14ae685263cab2c90401d3d8b5d01ceb97fc0226a6d",
+130085
 ],
 "spotter.py": [
 "7f8a9991e794b47e004abc165909a5ffa107dc3beaefb4f6788853c3468ca6ff",
