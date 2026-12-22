@@ -1,19 +1,13 @@
 {
-"wersja": "1.17.0",
+"wersja": "1.17.1",
 "baza": 1,
 "opis": [
-"Czasy w alei: osobno jazda przez aleję i osobno postój, gdy auto naprawdę stoi na stanowisku.",
-"Nowa kolumna w Relative i Wynikach: marka auta. Można ją wyłączyć albo przestawić.",
-"Mniejsze obciążenie: Wyniki i Relative rysują się kilka razy taniej, a program rzadziej wtrąca się w układ okien Windows.",
-"Dziennik obciazenie.csv: pokazuje, co działo się w chwili spadku FPS.",
-"Naprawiony błąd asystenta alei przy telemetrii 360 Hz."
+"Nowe logotypy marek: 26 znaków z Wikimedia Commons, w kolorze. Doszły Ligier, Dallara, Ruf, Williams, Holden, Buick, Pontiac, Skip Barber i Super Formula.",
+"Logotypy są ostrzejsze w małym rozmiarze."
 ],
 "opis_en": [
-"Pit times: driving through the pit lane and the stop itself, measured only while the car really stands in its box, are now separate.",
-"New column in Relative and Standings: car brand. You can turn it off or move it.",
-"Lower load: Standings and Relative draw several times cheaper, and the app touches the Windows window order less often.",
-"Load log obciazenie.csv: shows what was happening when FPS dropped.",
-"Fixed a pit entry assistant error with 360 Hz telemetry."
+"New brand logos: 26 marks from Wikimedia Commons, in colour. Added Ligier, Dallara, Ruf, Williams, Holden, Buick, Pontiac, Skip Barber and Super Formula.",
+"Logos are sharper at small sizes."
 ],
 "pliki": {
 "__pycache__/ai.cpython-312.pyc": [
@@ -21,7 +15,7 @@
 23872
 ],
 "__pycache__/aktualizacja.cpython-312.pyc": [
-"e071f03acf5b744e9e13f355cb9a12c96472f43172cb08f2e1491cdab96aef40",
+"8437c4b11255b5aa110cfe01781b3da08bea3c2b0e48bfb5f5fb33ea9b7ccbf5",
 17511
 ],
 "__pycache__/boks.cpython-312.pyc": [
@@ -77,8 +71,8 @@
 10551
 ],
 "__pycache__/marki.cpython-312.pyc": [
-"2d571912e3241543bab036a2cc7755045cd7effa6244d75efd2c869a9331e846",
-7593
+"6093de2c09c02d5471c5f7ea3f19fabade0c98dfa00cebe39f3401178facf53b",
+8493
 ],
 "__pycache__/motyw.cpython-312.pyc": [
 "47ac860691a082b512b51eb7836b77cc4a6ecb9686f1b5a35d53893c939126b7",
@@ -149,7 +143,7 @@
 14690
 ],
 "aktualizacja.py": [
-"90dfff491460ae2540460c2d16b89f2b33bd0655f055bf322a2f7ba19ad538a5",
+"09defd7610b62a67742ed9b4e0d32effd54546e3bf5f6d0f5a57b19d32a02d99",
 7973
 ],
 "boks.py": [
@@ -177,7 +171,7 @@
 23654
 ],
 "en/__pycache__/aktualizacja.cpython-312.pyc": [
-"abd4daef6296c1b74f82a42113b6af2cfdb827a54bf1798d28332de1f63b904b",
+"ca996f5e17d75dc6539ecf733a834e222ab1ba11ec6412e252c505cde6dc2a87",
 17653
 ],
 "en/__pycache__/boks.cpython-312.pyc": [
@@ -233,8 +227,8 @@
 10618
 ],
 "en/__pycache__/marki.cpython-312.pyc": [
-"aa8974850a19e07f65c3264565685561631873349648a8434b625e78c1efe7df",
-7596
+"9bda6fa69d61563cec9b5d2108222dc16e7b06ab46fb2e2b662507bb9e2fabb0",
+8496
 ],
 "en/__pycache__/motyw.cpython-312.pyc": [
 "8cd6fa6e41a17fba0bee7980c5e890e6b153d3272897387f2270bbd87070d2ac",
@@ -305,7 +299,7 @@
 14601
 ],
 "en/aktualizacja.py": [
-"3510193429de314ba535ce6f3ccd4f30c481498d528b953017ba962fbcb20613",
+"9002b676aa06b8a8469c16ac09f5a83e62c54b2acb5df83417102dab15ec0565",
 8021
 ],
 "en/boks.py": [
@@ -361,8 +355,8 @@
 5338
 ],
 "en/marki.py": [
-"a70cd3572379bed4a47c8f12d9b884dc4755000882fb89c3126f92b759705aae",
-4758
+"541bddb85d5c68936815ba8756b31197f8d0cdb5a704f114c80a552121f66cfe",
+5269
 ],
 "en/motyw.py": [
 "16884f81984239d5523cc1a00b98c59ecde3ad721b55857b17a0c8ea4082e91b",
@@ -488,6 +482,10 @@
 "e09dd52936813448cc5e5041ea92289e5edf0d8223a5b5eaede19d743bc66f5d",
 27765
 ],
+"loga.zip": [
+"99c5e868c9acf8d763494824ddec2382bf2164120e18e6988fcc1e1288b15985",
+300634
+],
 "mapa.py": [
 "b29c6da13f719440ccbcfd0e8aa881de5204973550d819cedc384cbba0bc5cf4",
 5321
@@ -497,12 +495,8 @@
 1313590
 ],
 "marki.py": [
-"a70cd3572379bed4a47c8f12d9b884dc4755000882fb89c3126f92b759705aae",
-4758
-],
-"marki.zip": [
-"f34a66271b5284ad1008370f07e5e24198ca5d27222503cf9bccafe17e6f6044",
-92100
+"541bddb85d5c68936815ba8756b31197f8d0cdb5a704f114c80a552121f66cfe",
+5269
 ],
 "motyw.py": [
 "ae158f5d94462b792584234ffb7721a698e986aafab01677ff57663d51bf185e",
