@@ -1,13 +1,17 @@
 {
-"wersja": "1.17.1",
+"wersja": "1.18.0",
 "baza": 1,
 "opis": [
-"Nowe logotypy marek: 26 znaków z Wikimedia Commons, w kolorze. Doszły Ligier, Dallara, Ruf, Williams, Holden, Buick, Pontiac, Skip Barber i Super Formula.",
-"Logotypy są ostrzejsze w małym rozmiarze."
+"Każde okienko ma osobne ustawienia na jazdę oraz na menu i powtórkę: miejsce, rozmiar, włącznik, tło, kolumny i belki. Wybierasz je u góry ustawień okienka, a przycisk kopiuje je do drugiego układu.",
+"Wygląd klasyczny i Kompakt pamiętają osobne miejsca i rozmiary okienek.",
+"„Ustaw okienka teraz” użyte w garażu zapisuje układ menu, a nie jazdy.",
+"Okienko wysunięte lekko za krawędź ekranu wraca dokładnie tam, gdzie stało."
 ],
 "opis_en": [
-"New brand logos: 26 marks from Wikimedia Commons, in colour. Added Ligier, Dallara, Ruf, Williams, Holden, Buick, Pontiac, Skip Barber and Super Formula.",
-"Logos are sharper at small sizes."
+"Each widget has separate settings for driving and for menu and replay: position, size, on/off switch, background, columns and bars. Choose them at the top of the widget settings; a button copies them to the other layout.",
+"The Classic and Compact looks remember separate widget positions and sizes.",
+"\"Arrange widgets now\" used in the garage saves the menu layout, not the driving one.",
+"A widget placed slightly past the screen edge returns exactly where it was."
 ],
 "pliki": {
 "__pycache__/ai.cpython-312.pyc": [
@@ -15,7 +19,7 @@
 23872
 ],
 "__pycache__/aktualizacja.cpython-312.pyc": [
-"8437c4b11255b5aa110cfe01781b3da08bea3c2b0e48bfb5f5fb33ea9b7ccbf5",
+"35b545bb31426984b4cffae795254ef4cbe9fae4283b8418deeb9fb15bcf1109",
 17511
 ],
 "__pycache__/boks.cpython-312.pyc": [
@@ -43,12 +47,12 @@
 43562
 ],
 "__pycache__/info.cpython-312.pyc": [
-"64b6635080684049fc81e2778e7409e2effac113bd3e7de471045aff39b03573",
-6998
+"28718467d64bddfec49d04f17315d88fcbb493d4cf9b8da540597326d25178c4",
+7002
 ],
 "__pycache__/inzynier.cpython-312.pyc": [
-"7f4c85728970edefcb4702512958241193041eb0bd61a036575092b5d5a86372",
-251794
+"e293cf179bd4816121b8791092c0e63d3a6ff42553a27e119c49a594e7caf85e",
+258392
 ],
 "__pycache__/jezyk.cpython-312.pyc": [
 "0d0375f26d0698cd8cbc6c315ace28b68d090005bf27266a08d84b4fd55181c4",
@@ -99,8 +103,8 @@
 6634
 ],
 "__pycache__/panele.cpython-312.pyc": [
-"e77a31be845f97c262942c453cbdafe4539e57a50511129f010326e1b5443d8c",
-214148
+"ef46875beb5c821f67a99c67a4cdef3c13648db14b304123f19d8b6257f19feb",
+215597
 ],
 "__pycache__/przycisk.cpython-312.pyc": [
 "11040cce55a664833471940323afcdb3260b42035bf590493a90cb108e8a349c",
@@ -143,7 +147,7 @@
 14690
 ],
 "aktualizacja.py": [
-"09defd7610b62a67742ed9b4e0d32effd54546e3bf5f6d0f5a57b19d32a02d99",
+"99405a03b0084022213e0b6a7926d97c81db61f99a93f316d0d324ff149a112f",
 7973
 ],
 "boks.py": [
@@ -171,7 +175,7 @@
 23654
 ],
 "en/__pycache__/aktualizacja.cpython-312.pyc": [
-"ca996f5e17d75dc6539ecf733a834e222ab1ba11ec6412e252c505cde6dc2a87",
+"99f458170fde240c7bf03749b29f87883c4d73261b02cd71638856ca65fea915",
 17653
 ],
 "en/__pycache__/boks.cpython-312.pyc": [
@@ -199,12 +203,12 @@
 43370
 ],
 "en/__pycache__/info.cpython-312.pyc": [
-"6586f16982ff0ad8d4210316edb2812e9359116020908f40c960ea518b995202",
+"42e8b4058055dcf2e1504924496f08a76a19c4b8eef27adfe85c6c7259c6583f",
 6487
 ],
 "en/__pycache__/inzynier.cpython-312.pyc": [
-"df5a00a2a1706f400a48061d4f07b95c359d327335e0245f9a3defdcaa7d9534",
-249352
+"f6541423fd35eecfb05c0aba1eb3d68fc182665c7ae2e79a4cd943247b1b1a81",
+255947
 ],
 "en/__pycache__/jezyk.cpython-312.pyc": [
 "240147da4fb7e4f2dc650036b2b105055bb3e7610469b70f46d245cb7e91b395",
@@ -255,8 +259,8 @@
 6406
 ],
 "en/__pycache__/panele.cpython-312.pyc": [
-"1132c0894fd9c6ea146d7c8bdfc151c4b3c0d9ef2e3c966641df6e0202e373e6",
-213297
+"a276ea473cbee98aed777169c42c551a8e50083369ed42794167ca302f1b5351",
+214746
 ],
 "en/__pycache__/przycisk.cpython-312.pyc": [
 "5a18d3e98572d86de349c8e719c6e6b4783444b92dd3e38babab4e66fbc70e48",
@@ -299,7 +303,7 @@
 14601
 ],
 "en/aktualizacja.py": [
-"9002b676aa06b8a8469c16ac09f5a83e62c54b2acb5df83417102dab15ec0565",
+"2521c0ddbbc64cc30f812a2c50af82e8c7e187407fe502361e88fd3511e1171c",
 8021
 ],
 "en/boks.py": [
@@ -327,12 +331,12 @@
 24231
 ],
 "en/info.py": [
-"7352e3bc57444eba9412793200c4a39bf3944fbe7468d5cd476235cb4dc1cba6",
+"8a9370b6da7d204876e7377790d9c255a0f41152800818575865ab768cca2fab",
 5908
 ],
 "en/inzynier.py": [
-"705bfcd05827dd0c6d26f0d5386fd239aae377039fd12a329cd71254f0072b76",
-132399
+"c280435830ad59c22ba19489ca4475a437eacedf8720001bf74035c4e76c0440",
+135825
 ],
 "en/jezyk.py": [
 "1e5f62170597a77670883f67fad193218e986ad5caf9344314b85241402d540a",
@@ -383,8 +387,8 @@
 4976
 ],
 "en/panele.py": [
-"d0bfe7973d56faf8f5e1574bbe3a6028795610eebd26882f62a97ed6736a0aba",
-116177
+"13f53f72f8e3b6e992dbb137bb2992fa73e887eec05cc3262fd8aaa34accdd03",
+117288
 ],
 "en/przycisk.py": [
 "56ad62953e8efcf751cc62a39fdef6aeb20f3ebc776e7fe167e5405009c71dc5",
@@ -459,12 +463,12 @@
 5593634
 ],
 "info.py": [
-"5e4f3b003fe6c91b921425284cad15f83c8b4fe1c36e9a1ca4f88fda10cc604c",
-6206
+"28b387e12d7deeb7ad565eb7d6ba212a6ab59f9a1f3f6382d10aa778934cd685",
+6210
 ],
 "inzynier.py": [
-"3784d92b5f3f6889660103b4267f7c3339fa52036cf99151a0868dcea344947f",
-133451
+"2420ec774d899121b5340682a9605f39bff7a703abc5150128c9d7a3fb5dabd1",
+136899
 ],
 "jezyk.py": [
 "915eb87e764dc6679e8f9b2f16240379e734a641365b6632015be35b70b4f260",
@@ -523,8 +527,8 @@
 5142
 ],
 "panele.py": [
-"84e5a9a1d0cfa9211369fb8f005c0166d5f25bc53c0d675c815c37cfaed3c74e",
-116643
+"b8445855dc6d06f511484c5a1c63dfdd43dcb56c480f65177606fdb81eac4cd4",
+117754
 ],
 "przycisk.py": [
 "4bf2902b1bd8355b962e47fa0d56e4c74261817015002db27fa64ed763cc50d0",
