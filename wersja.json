@@ -1,17 +1,13 @@
 {
-"wersja": "1.19.0",
+"wersja": "1.19.1",
 "baza": 1,
 "opis": [
-"Czcionka okienek do wyboru: Inter, Montserrat, Roboto, Rubik, Barlow, Exo 2 albo dowolna z Windows, w 5 grubościach.",
-"Kompakt: własny pasek licencji i iRatingu. Wybierasz, co w nim jest i w jakiej kolejności, oraz jego szerokość i wysokość.",
-"Gdy nie ma jeszcze szacowanej zmiany, iRating stoi zawsze po lewej stronie paska.",
-"Znak Ferrari w kolorze Rosso Corsa."
+"Wyniki w treningu i kwalifikacjach: auto nie dostaje już czasu lidera zamiast własnego, więc wolniejszy kierowca nie wskakuje na P1.",
+"Nowy kierowca, który dostał numer po kimś, kto wyszedł, nie dziedziczy jego czasów."
 ],
 "opis_en": [
-"Widget font of your choice: Inter, Montserrat, Roboto, Rubik, Barlow, Exo 2 or any Windows font, in 5 weights.",
-"Compact: customizable license and iRating bar. Choose what it shows, in which order, and its width and height.",
-"Until there is an estimated change, iRating always stays on the left side of the bar.",
-"Ferrari logo in Rosso Corsa."
+"Standings in practice and qualifying: a car no longer gets the leader's time instead of its own, so a slower driver does not jump to P1.",
+"A new driver who takes the slot of someone who left no longer inherits their times."
 ],
 "pliki": {
 "__pycache__/ai.cpython-312.pyc": [
@@ -19,7 +15,7 @@
 23872
 ],
 "__pycache__/aktualizacja.cpython-312.pyc": [
-"2697fc813e3fc4a6a735be682f1bb55da7f3f1fba07fbf92c4af7b291bd683b4",
+"353387e76dc8fbd00208fbe0c94a6601cddd29e8f90e000c47c2b739df2d09f9",
 17511
 ],
 "__pycache__/boks.cpython-312.pyc": [
@@ -115,8 +111,8 @@
 44867
 ],
 "__pycache__/silnik.cpython-312.pyc": [
-"f435080bf9c84d6efd9fcec173353a722d2530401ac9ee86c2af4d4d3c88ab79",
-240140
+"5d5e35b94789daefb8d89b130eb7eadfb667093ad1dabb42174946c792c15cdf",
+243742
 ],
 "__pycache__/spotter.cpython-312.pyc": [
 "5fe5aef0b8b449dfc3a1d92b0fb982469bb87b124e8b9251a3971d14696537c4",
@@ -147,7 +143,7 @@
 14690
 ],
 "aktualizacja.py": [
-"6c105963d823b616e69283fd870b646771b6f9bbf82752645c57c9a4ecb2aa54",
+"c758f2a266be9b981ac7c1ba5546bdd6763095f1049922a76f47f74d0038829a",
 7973
 ],
 "boks.py": [
@@ -295,7 +291,7 @@
 23654
 ],
 "en/__pycache__/aktualizacja.cpython-312.pyc": [
-"e9a8a0938d110469ef5c8769a0b13f772cb20b5c1d1daa55f2ee20e98c0d2ffa",
+"fa380d5a811eff925cf0dc6140e1a747a91f0134a6c937c4c9c8e4d7028b85c8",
 17653
 ],
 "en/__pycache__/boks.cpython-312.pyc": [
@@ -391,8 +387,8 @@
 44854
 ],
 "en/__pycache__/silnik.cpython-312.pyc": [
-"cf3ba424092d85b62d2c6dbe2618f2e60d4dad011cce5dc0d30206ef1965e820",
-238985
+"3b7e9b7134b2940dad98685c17ba8b233ae4c3a8b03bed95376b0f477b4f4af5",
+242595
 ],
 "en/__pycache__/spotter.cpython-312.pyc": [
 "f73b9a828a3f75ab08a3f378139b635cb1ff98309e46aabfc3dbbb740c232935",
@@ -423,7 +419,7 @@
 14601
 ],
 "en/aktualizacja.py": [
-"3c51e29f363f1761fd3aec3592a1798160e7196a5e044013cf3752ac7c41bccf",
+"0d57cddfb8ed4410b67075d3b7a5e38337a0fd082dbd770a1a35167e86740514",
 8021
 ],
 "en/boks.py": [
@@ -519,8 +515,8 @@
 24253
 ],
 "en/silnik.py": [
-"93981921739898fd686294df221ffa4b6628440b50500349c15358d5965db976",
-127596
+"1015e53ec34827cc447b52639690609eec053162511c3e6770a0e69c6013c01d",
+129390
 ],
 "en/spotter.py": [
 "54bd56aa34360b9a57a63eaee89906116cafddd5d1cd49889de74a4f42243562",
@@ -659,8 +655,8 @@
 24259
 ],
 "silnik.py": [
-"75ff06dbcdec90bf73e32b2b39e4e9328b0d6d98931c3b9d43241603d041ca90",
-128143
+"d89b64b76c1fac4d2391ce2e66d9ce79e7c3c809869cff0b4455598cdffb0cb4",
+129937
 ],
 "spotter.py": [
 "7f8a9991e794b47e004abc165909a5ffa107dc3beaefb4f6788853c3468ca6ff",
