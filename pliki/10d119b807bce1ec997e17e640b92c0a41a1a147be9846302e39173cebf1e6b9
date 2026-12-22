@@ -1,0 +1,79 @@
+"""Co można ustawić w okienkach Kompakt. Osobne klucze (k_…), więc wygląd klasyczny ma swoje ustawienia i się nie zmienia.
+
+Każda pozycja: ("lista", klucz, podpis, domyślnie, {pole: opis}, najmniej, najwięcej),
+("wl", klucz, podpis, domyślnie) albo ("suw", klucz, podpis, domyślnie, od, do).
+Z tego spisu powstają wartości domyślne (panele.DOMYSLNE), sprawdzanie zapisanych ustawień i strona ustawień."""
+import info
+
+MAKS_BELKI = 9  # tyle pól można wybrać na jedną belkę; te, które się nie mieszczą, nie są rysowane
+
+# kolumna -> (nagłówek, opis w ustawieniach, szerokość, strona: 0 lewa, 1 prawa)
+KOL = {
+    "poz": ("", "Pozycja", 26, 1), "pas": ("", "Pasek koloru klasy", 8, 0), "nr": ("", "Numer auta", 44, 0),
+    "auto": ("", "Marka auta", 28, 0), "flaga": ("", "Flaga kraju", 24, 0), "kier": ("team name", "Kierowca", 168, 0),
+    "lic": ("SR", "Licencja i Safety Rating", 52, 0), "ir": ("iR", "iRating", 42, 0), "zm": ("iR ±", "Zmiana iRatingu (szacunek)", 38, 1),
+    "gap": ("gap", "Strata do lidera", 44, 1), "int": ("int", "Interwał do auta z przodu", 42, 1), "luka": ("", "Czas do ciebie na torze", 50, 1),
+    "ost": ("last", "Ostatnie okrążenie", 66, 1), "naj": ("fastest", "Najlepsze okrążenie", 66, 1), "avg5": ("avg 5", "Średnia z 5 okrążeń", 66, 1),
+    "okr": ("lap", "Numer okrążenia", 32, 1), "stint": ("stint", "Okrążenie w stincie", 36, 1), "opona": ("", "Opony i okrążenie stintu", 46, 0),
+    "zjazd": ("pit in", "Za ile zjedzie do boksu", 46, 1), "t_aleja": ("lane", "Czas jazdy przez aleję, bez postoju", 44, 1),
+    "t_boks": ("box", "Czas postoju, gdy auto stoi na stanowisku", 52, 1), "stan": ("", "Ikona stanu: PIT, kara, naprawa", 26, 0)}
+
+KOL_WYN = {k: v[1] for k, v in KOL.items() if k != "luka"}
+KOL_REL = {k: v[1] for k, v in KOL.items()}
+WLASNE = {"wyniki", "relative", "strategia"}  # okienka rysowane w stylu Kompakt
+
+OPCJE = {
+    "wyniki": [
+        ("wl", "k_flagi", "Karta z flagą nad tabelą", True),
+        ("wl", "k_klasa", "Pasek klasy: nazwa, liczba aut i siła stawki", True),
+        ("wl", "k_nagl", "Nazwy kolumn", True),
+        ("wl", "k_pelne", "Pełne imię i nazwisko", True),
+        ("wl", "k_zm", "Przewidywana zmiana iRatingu", True),
+        ("lista", "k_kol", "Kolumny, strzałki zmieniają kolejność",
+         ["poz", "nr", "auto", "flaga", "kier", "ir", "gap", "int", "ost", "t_aleja", "t_boks", "opona", "stan", "avg5", "naj"], KOL_WYN, 1, 99)],
+    "relative": [
+        ("suw", "k_ile", "Ile aut widać, razem z tobą", 9, 2, 17),
+        ("wl", "k_nagl", "Nazwy kolumn", False),
+        ("wl", "k_pelne", "Pełne imię i nazwisko", True),
+        ("wl", "k_zm", "Przewidywana zmiana iRatingu", False),
+        ("lista", "k_kol", "Kolumny, strzałki zmieniają kolejność",
+         ["poz", "pas", "nr", "auto", "flaga", "kier", "ir", "luka", "opona", "stan"], KOL_REL, 1, 99)],
+    "strategia": [
+        ("lista", "k_pola", "Pola nad tabelą", ["fuel", "race"],
+         {"fuel": "Paliwo w baku", "race": "Długość wyścigu w okrążeniach", "czas": "Czas do końca", "dolej": "Ile dolać do mety",
+          "zjazd": "Na którym okrążeniu zjechać", "postoje": "Ile postojów zostało", "meta": "Ile zostanie albo zabraknie na mecie",
+          "zapas": "Zapas wliczony w tankowanie"}, 0, 4),
+        ("lista", "k_wiersze", "Wiersze tabeli", ["sr", "ost"], {"sr": "Średnie zużycie", "ost": "Ostatnie okrążenie", "maks": "Największe zużycie"}, 0, 3),
+        ("lista", "k_kolumny", "Kolumny tabeli", ["avg", "laps", "empty", "stint", "refuel", "pitw"],
+         {"avg": "Zużycie na okrążenie", "laps": "Na ile okrążeń starczy", "empty": "Za ile czasu bak będzie pusty",
+          "stint": "Okrążenia na pełnym baku", "refuel": "Ile dolać do mety", "pitw": "Okno zjazdu: czy pełny bak starczy do mety"}, 1, 6),
+        ("wl", "k_pasek", "Pasek EMPTY", True),
+        ("wl", "k_cel", "TARGET: ile spalać, żeby pojechać dalej", True),
+        ("wl", "k_suwak", "Suwak pod TARGET", True)],
+}
+GORA = {"wyniki": ["sesja", "okr_z", "czas_z", "gra", "deszcz", "stan_toru"], "relative": ["irl", "tor_t", "sof", "inc"], "strategia": ["st_t", "okr_z"]}
+
+
+def domyslne(n):
+    """Domyślne ustawienia Kompakt okienka n, razem z belkami."""
+    if n not in WLASNE:
+        return {}
+    w = {o[1]: list(o[3]) if o[0] == "lista" else o[3] for o in OPCJE[n]}
+    if "k_kol" in w:
+        w["k_kol_v"] = 2  # 2: doszła kolumna z marką auta
+    w.update(k_gora=list(GORA.get(n, [])), k_stopka=[])
+    return w
+
+
+def popraw(n, u):
+    """Usuwa z zapisanych list nieznane i powtórzone pola; za krótka lista wraca do domyślnej."""
+    if n not in WLASNE:
+        return
+    for o in OPCJE[n]:
+        if o[0] == "lista":
+            x = list(dict.fromkeys(k for k in u[o[1]] if isinstance(k, str) and k in o[4]))[:o[6]]
+            u[o[1]] = x if len(x) >= o[5] else list(o[3])
+        elif o[0] == "suw":
+            u[o[1]] = max(o[4], min(o[5], int(u[o[1]])))
+    for k in ("k_gora", "k_stopka"):
+        u[k] = list(dict.fromkeys(x for x in u[k] if isinstance(x, str) and x in info.POLA))[:MAKS_BELKI]

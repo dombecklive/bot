@@ -1,0 +1,91 @@
+"""Marka auta w tabelach: znak producenta albo plakietka ze skrótem.
+
+Znaki pochodzą z zestawu Simple Icons (licencja CC0, w marki.zip) i służą tylko do rozpoznania marki. Czego tam nie ma, dostaje
+plakietkę ze skrótem. Własny obrazek można dołożyć do folderu marki obok ustawień, np. dallara.png, i ma pierwszeństwo."""
+import json
+import os
+import re
+import zipfile
+from functools import lru_cache
+
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QColor, QPainter, QPixmap
+
+import glos
+
+WLASNE = os.path.join(glos.DANE, "marki")
+# Kolejność ma znaczenie: „Williams-Toyota FW31” to Williams, a „NASCAR Chevrolet Camaro” to Chevrolet
+WZORY = [(re.compile(r"(?<![a-z])(?:" + w + ")", re.I), m) for w, m in (
+    ("williams", "williams"), ("mclaren", "mclaren"), ("acura|arx[- ]?0[56]", "acura"), ("hpd|honda|civic", "honda"),
+    ("mercedes|amg", "amg"), ("aston ?martin", "astonmartin"), ("audi", "audi"), ("bmw", "bmw"), ("cadillac", "cadillac"), ("buick", "buick"),
+    ("pontiac", "pontiac"), ("holden", "holden"), ("lotus", "lotus"), ("ferrari", "ferrari"), ("lamborghini", "lamborghini"), ("porsche", "porsche"),
+    ("ruf(?![a-z])", "ruf"), ("radical", "radical"), ("ligier", "ligier"), ("riley", "riley"), ("hyundai", "hyundai"), ("kia(?![a-z])", "kia"),
+    ("mazda|mx-?5", "mazda"), ("nissan", "nissan"), ("renault|clio", "renault"), ("subaru|wrx", "subaru"), ("volkswagen|vw(?![a-z])|jetta|beetle", "volkswagen"),
+    ("toyota|camry|supra|tundra|gr86|gr ?corolla", "toyota"), ("ram(?![a-z])", "ram"), ("ford|mustang|fusion|falcon", "ford"),
+    ("chevrolet|chevy|corvette|camaro|silverado|monte carlo|impala", "chevrolet"), ("skip barber", "skip"), ("caterham", "caterham"), ("dallara|indycar|ir-?18|ir-?05|ir-?01|ir-?04|dw-?12", "dallara"),
+    ("super formula|sf23", "sf"), ("formula vee", "vee"), ("fia f4|formula 4|f4(?![a-z0-9])", "f4"), ("ff1600|ray", "ray"), ("tatuus|usf ?2000|pro ?2000|pm-?18|usf ?juniors", "tatuus"),
+    ("lucas oil|pro ?[24](?![a-z0-9])", "lucas"), ("sprint", "sprint"), ("late model", "late"), ("modified", "mod"), ("midget|silver crown", "usac"), ("street stock|mini stock", "stock"))]
+SKROTY = {"williams": ("WIL", "#1f6feb"), "buick": ("BUI", "#b0b4bb"), "pontiac": ("PON", "#d23b3b"), "holden": ("HOL", "#d23b3b"), "lotus": ("LOT", "#f2d21b"),
+          "ruf": ("RUF", "#9ccc3c"), "radical": ("RAD", "#ffb000"), "ligier": ("LIG", "#3b8cff"), "riley": ("RIL", "#b0b4bb"), "skip": ("SBR", "#e8e8ec"),
+          "caterham": ("CAT", "#3fae5a"), "dallara": ("DAL", "#4aa3ff"), "sf": ("SF", "#e8e8ec"), "vee": ("VEE", "#e8e8ec"), "f4": ("F4", "#4aa3ff"),
+          "ray": ("RAY", "#e8e8ec"), "tatuus": ("TAT", "#ff6b6b"), "lucas": ("LUC", "#4aa3ff"), "sprint": ("SPR", "#ffb000"), "late": ("LM", "#ffb000"),
+          "mod": ("MOD", "#ffb000"), "usac": ("USC", "#ffb000"), "stock": ("STK", "#b0b4bb")}
+
+
+@lru_cache(512)
+def marka(nazwa):
+    """Klucz marki z nazwy auta podanej przez grę; nieznane auto dostaje początek swojej nazwy."""
+    nazwa = re.sub(r"\[[^]]*\]", " ", str(nazwa or "")).strip()
+    for w, m in WZORY:
+        if w.search(nazwa):
+            return m
+    lit = re.sub(r"[^A-Za-z0-9]", "", nazwa)[:3].upper()
+    return "?" + lit if lit else ""
+
+
+@lru_cache(None)
+def _spis():
+    z = zipfile.ZipFile(os.path.join(os.path.dirname(os.path.abspath(__file__)), "marki.zip"))
+    return z, json.loads(z.read("kolory.json"))
+
+
+@lru_cache(None)
+def znak(m):
+    """Gotowy obrazek w kolorze marki albo None."""
+    wl = os.path.join(WLASNE, m + ".png")
+    if re.fullmatch(r"[a-z0-9]+", m or "") and os.path.isfile(wl):
+        pm = QPixmap(wl)
+        if not pm.isNull():
+            return pm
+    try:
+        z, kol = _spis()
+        if m not in kol:
+            return None
+        pm = QPixmap()
+        pm.loadFromData(z.read(m + ".png"))
+    except (OSError, KeyError, ValueError, zipfile.BadZipFile):
+        return None
+    q = QPainter(pm)
+    q.setCompositionMode(QPainter.CompositionMode_SourceIn)
+    q.fillRect(pm.rect(), QColor(kol[m]))
+    q.end()
+    return pm
+
+
+def rysuj(p, r, m, pisz):
+    """pisz(prostokąt, tekst, kolor) rysuje napis w stylu tabeli."""
+    pm = znak(m)
+    if pm:
+        s = min(r.width() / pm.width(), r.height() / pm.height())
+        w, h = pm.width() * s, pm.height() * s
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        p.drawPixmap(QRectF(r.center().x() - w / 2, r.center().y() - h / 2, w, h), pm, QRectF(pm.rect()))
+    elif m:
+        t, kol = SKROTY.get(m) or (m[1:], "#b0b4bb")
+        q = QRectF(r.x(), r.center().y() - 6.5, r.width(), 13)
+        p.setPen(Qt.NoPen)
+        c = QColor(kol)
+        c.setAlphaF(.22)
+        p.setBrush(c)
+        p.drawRoundedRect(q, 3, 3)
+        pisz(q, t, kol)

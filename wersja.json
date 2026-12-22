@@ -1,19 +1,19 @@
 {
-"wersja": "1.16.0",
+"wersja": "1.17.0",
 "baza": 1,
 "opis": [
-"Kompakt: wszystko do ustawienia. Kolumny i ich kolejność, górna i dolna belka, nazwy kolumn, karta flagi, każda część okienka Paliwo.",
-"Relative: okienko ma dokładnie tyle wierszy, ile aut, bez pustych linii. Nowy suwak: ile aut widać.",
-"Zaokrąglone rogi na górze i na dole wszystkich okienek.",
-"Usunięte okienka: Mapa, Pogoda, Pit, Opony, Uszkodzenia, Walka o pozycję, Delta, Ruch na torze, Pedały.",
-"Usunięty szacunek zmiany Safety Rating. Zmiana iRatingu zostaje."
+"Czasy w alei: osobno jazda przez aleję i osobno postój, gdy auto naprawdę stoi na stanowisku.",
+"Nowa kolumna w Relative i Wynikach: marka auta. Można ją wyłączyć albo przestawić.",
+"Mniejsze obciążenie: Wyniki i Relative rysują się kilka razy taniej, a program rzadziej wtrąca się w układ okien Windows.",
+"Dziennik obciazenie.csv: pokazuje, co działo się w chwili spadku FPS.",
+"Naprawiony błąd asystenta alei przy telemetrii 360 Hz."
 ],
 "opis_en": [
-"Compact: everything is adjustable. Columns and their order, top and bottom bars, column names, flag tab, every part of the Fuel window.",
-"Relative: the window has exactly as many rows as cars, with no empty lines. New slider: cars shown.",
-"Rounded corners at the top and bottom of all windows.",
-"Removed windows: Map, Weather, Pit, Tires, Damage, Battle for position, Delta, Traffic, Inputs.",
-"Removed the Safety Rating change estimate. The iRating change stays."
+"Pit times: driving through the pit lane and the stop itself, measured only while the car really stands in its box, are now separate.",
+"New column in Relative and Standings: car brand. You can turn it off or move it.",
+"Lower load: Standings and Relative draw several times cheaper, and the app touches the Windows window order less often.",
+"Load log obciazenie.csv: shows what was happening when FPS dropped.",
+"Fixed a pit entry assistant error with 360 Hz telemetry."
 ],
 "pliki": {
 "__pycache__/ai.cpython-312.pyc": [
@@ -21,7 +21,7 @@
 23872
 ],
 "__pycache__/aktualizacja.cpython-312.pyc": [
-"8b2960b21083ac3b05548bce2721c7cfddf074149a979c28ff6b3cb7c83249e9",
+"e071f03acf5b744e9e13f355cb9a12c96472f43172cb08f2e1491cdab96aef40",
 17511
 ],
 "__pycache__/boks.cpython-312.pyc": [
@@ -53,8 +53,8 @@
 6998
 ],
 "__pycache__/inzynier.cpython-312.pyc": [
-"12e0e03d6d7176286a06d3647b2902372fefbf28f09f2fbd524edac68e343b14",
-249921
+"7f4c85728970edefcb4702512958241193041eb0bd61a036575092b5d5a86372",
+251794
 ],
 "__pycache__/jezyk.cpython-312.pyc": [
 "0d0375f26d0698cd8cbc6c315ace28b68d090005bf27266a08d84b4fd55181c4",
@@ -76,9 +76,13 @@
 "3487bfe935ccf673841efa4dd3f505abf6248abc3435e31a959cd2334d279344",
 10551
 ],
+"__pycache__/marki.cpython-312.pyc": [
+"2d571912e3241543bab036a2cc7755045cd7effa6244d75efd2c869a9331e846",
+7593
+],
 "__pycache__/motyw.cpython-312.pyc": [
-"ecba3df9606c0a42c793380bd3ee5056dc13458aecddf8eb8cccbae0e07a554b",
-54706
+"47ac860691a082b512b51eb7836b77cc4a6ecb9686f1b5a35d53893c939126b7",
+63278
 ],
 "__pycache__/nadwozia.cpython-312.pyc": [
 "e49c498a2017491a3113a705b02a8dab71f12c2f3ad9f98c7d379f52aee88b32",
@@ -88,20 +92,24 @@
 "0f6cc0504403ab54c2c4536fe989327c34d8c05060ed3101b8686d52df2d2a3a",
 15226
 ],
+"__pycache__/obciazenie.cpython-312.pyc": [
+"ff6cebe7419abdb0d2962de057ec48e904887c52ea3a7360f4a6889499dcbd3d",
+5149
+],
 "__pycache__/ocena.cpython-312.pyc": [
 "3ab28f4caab8530b6a15f4633f648f300d53de4c095f26d2e7ef52c074cbc17e",
 2818
 ],
 "__pycache__/opcje.cpython-312.pyc": [
-"555a9c4313a9816f868ab1684b0e1e9289a0b6644275ba1089a131d7072028ea",
-6500
+"e0128204da86f1a0cfff7fe347093397c65f737b711b05a5981d2807101a4878",
+6634
 ],
 "__pycache__/panele.cpython-312.pyc": [
-"3c95ddf212739d045efee6315dc2057a25274fdb052a2ab827629ddd60bde0ac",
-211921
+"e77a31be845f97c262942c453cbdafe4539e57a50511129f010326e1b5443d8c",
+214148
 ],
 "__pycache__/przycisk.cpython-312.pyc": [
-"fa4cd87ebc6b18bd26d2c9968f586fc08181c606b4621f8b7b2b545c060c0c18",
+"11040cce55a664833471940323afcdb3260b42035bf590493a90cb108e8a349c",
 7995
 ],
 "__pycache__/radar.cpython-312.pyc": [
@@ -109,8 +117,8 @@
 44867
 ],
 "__pycache__/silnik.cpython-312.pyc": [
-"e43cd13b9af10bf0cc2ead167a6ed4195f7513560f4c349e6985e9e6b4c2f191",
-238731
+"f435080bf9c84d6efd9fcec173353a722d2530401ac9ee86c2af4d4d3c88ab79",
+240140
 ],
 "__pycache__/spotter.cpython-312.pyc": [
 "5fe5aef0b8b449dfc3a1d92b0fb982469bb87b124e8b9251a3971d14696537c4",
@@ -129,8 +137,8 @@
 44079
 ],
 "__pycache__/tor.cpython-312.pyc": [
-"322c4f6b533585a4521d74ae2b8b9a48114949a3d5efaa3bcb7c01304230b0c8",
-10604
+"c93bce00809c284b366eb3a6e59714c236b07c9be7392f68e3c738ec10210774",
+12230
 ],
 "__pycache__/trener.cpython-312.pyc": [
 "6c334337ccb75ed798e80408021d1b2efb2884c902ddcb9e57e3381294422def",
@@ -141,7 +149,7 @@
 14690
 ],
 "aktualizacja.py": [
-"cd79634389a37965e173a7f393acedd7347fd4ed7ac54c4490c9a1684440e20e",
+"90dfff491460ae2540460c2d16b89f2b33bd0655f055bf322a2f7ba19ad538a5",
 7973
 ],
 "boks.py": [
@@ -169,7 +177,7 @@
 23654
 ],
 "en/__pycache__/aktualizacja.cpython-312.pyc": [
-"6390d33987322cb70045e9655948eef8a0fa34ba060e809a83883cddb78a82ab",
+"abd4daef6296c1b74f82a42113b6af2cfdb827a54bf1798d28332de1f63b904b",
 17653
 ],
 "en/__pycache__/boks.cpython-312.pyc": [
@@ -201,8 +209,8 @@
 6487
 ],
 "en/__pycache__/inzynier.cpython-312.pyc": [
-"b49aa9fa31e995485830c7505be0470c4949637ef47b2b60bb17499562591116",
-247475
+"df5a00a2a1706f400a48061d4f07b95c359d327335e0245f9a3defdcaa7d9534",
+249352
 ],
 "en/__pycache__/jezyk.cpython-312.pyc": [
 "240147da4fb7e4f2dc650036b2b105055bb3e7610469b70f46d245cb7e91b395",
@@ -224,9 +232,13 @@
 "ab9789ff36db2391cbcb722b03e2d03696b7023c18785172046456555b2270d6",
 10618
 ],
+"en/__pycache__/marki.cpython-312.pyc": [
+"aa8974850a19e07f65c3264565685561631873349648a8434b625e78c1efe7df",
+7596
+],
 "en/__pycache__/motyw.cpython-312.pyc": [
-"942a061dc30ce81b3903a281ede3b22623db6460e0c764ebf6363e55926c2b90",
-54505
+"8cd6fa6e41a17fba0bee7980c5e890e6b153d3272897387f2270bbd87070d2ac",
+63077
 ],
 "en/__pycache__/nadwozia.cpython-312.pyc": [
 "1df802728a0cdb183cc13c6e0020401b233e6c2cf44108f29fd699cd848cf6f1",
@@ -236,20 +248,24 @@
 "af4720df88e1d6e352e189dae2076e720ee23f919d89ab87428e5b74dc062d89",
 15292
 ],
+"en/__pycache__/obciazenie.cpython-312.pyc": [
+"e55e389aa6bb53879e50f38310dedf7121cbc1aa8390eb373da0a130f0d28f8a",
+5152
+],
 "en/__pycache__/ocena.cpython-312.pyc": [
 "0d38c083c2def33d6aaa8cba814c4e3c3a36fd03d2ac24ffcdd6e98007300a1c",
 2821
 ],
 "en/__pycache__/opcje.cpython-312.pyc": [
-"3b4267c20fdcacf0aa193c77875a9dec4aa6ea43603743efa98abac3e222ff3d",
-6254
+"3ab97197856397c19fecd4db22ca4bb60ef210176cc36477837aa406ec6838c1",
+6406
 ],
 "en/__pycache__/panele.cpython-312.pyc": [
-"b658faeeb7b6e8cf4c9a2706eed7fe0340eaa11881fbc4ec722b14969cd55199",
-211055
+"1132c0894fd9c6ea146d7c8bdfc151c4b3c0d9ef2e3c966641df6e0202e373e6",
+213297
 ],
 "en/__pycache__/przycisk.cpython-312.pyc": [
-"a8bf4af20ffcf0f4da1b86845d11e8754624349b4602cfe3611cbb4423a74802",
+"5a18d3e98572d86de349c8e719c6e6b4783444b92dd3e38babab4e66fbc70e48",
 7986
 ],
 "en/__pycache__/radar.cpython-312.pyc": [
@@ -257,8 +273,8 @@
 44854
 ],
 "en/__pycache__/silnik.cpython-312.pyc": [
-"4211b170a3f4c8511f8b2cb5a6c63f7424a6d32a5b27cfd9071f81dfce974f87",
-237596
+"cf3ba424092d85b62d2c6dbe2618f2e60d4dad011cce5dc0d30206ef1965e820",
+238985
 ],
 "en/__pycache__/spotter.cpython-312.pyc": [
 "f73b9a828a3f75ab08a3f378139b635cb1ff98309e46aabfc3dbbb740c232935",
@@ -277,8 +293,8 @@
 43879
 ],
 "en/__pycache__/tor.cpython-312.pyc": [
-"0ce6c35ec69f1974ee959e6007e6432b9ef6ee8c46626e3d61b9892ecc452d65",
-10607
+"e2088a268f0bc8dbf87dc1e9256b277d39e27d232f16f5b6e991a4b368469963",
+12233
 ],
 "en/__pycache__/trener.cpython-312.pyc": [
 "1aca8e817b7276e37838e0d17f6c0eb2e0233c5a771a08992ef75d4c9b33869c",
@@ -289,7 +305,7 @@
 14601
 ],
 "en/aktualizacja.py": [
-"3a39b895255aa50719d3baa6fa9783c22356e6ee8b85cf24bf70be75dae06406",
+"3510193429de314ba535ce6f3ccd4f30c481498d528b953017ba962fbcb20613",
 8021
 ],
 "en/boks.py": [
@@ -321,8 +337,8 @@
 5908
 ],
 "en/inzynier.py": [
-"e90bde2de48081bae8f9295d1346632a42ccdda7c8e7f3a7d565083782b615fb",
-131061
+"705bfcd05827dd0c6d26f0d5386fd239aae377039fd12a329cd71254f0072b76",
+132399
 ],
 "en/jezyk.py": [
 "1e5f62170597a77670883f67fad193218e986ad5caf9344314b85241402d540a",
@@ -344,9 +360,13 @@
 "72d9c1ac18f0d54ffffa38ffaa8e8b7823c46f5a003986d782db79be6bd1a00d",
 5338
 ],
+"en/marki.py": [
+"a70cd3572379bed4a47c8f12d9b884dc4755000882fb89c3126f92b759705aae",
+4758
+],
 "en/motyw.py": [
-"ece14526c5b05ded60dfa488e36e2906cbc6c348979868403d2cf2d1a282c6f4",
-30364
+"16884f81984239d5523cc1a00b98c59ecde3ad721b55857b17a0c8ea4082e91b",
+33915
 ],
 "en/nadwozia.py": [
 "76d94be919a94d71549ba21c112720b44dd263ebf798f5785abd9d02c8780e49",
@@ -356,29 +376,33 @@
 "694e2da4882e7f2836fbd989e9335830cb31540fe81450d40145145284159bc2",
 6574
 ],
+"en/obciazenie.py": [
+"f151ec60182442d08df25a93b573a70e3eaa7472d518d5c926165da399178959",
+2802
+],
 "en/ocena.py": [
 "836a222d3de24774ed5c78cbe904be49f01153dfb1df6d64c025d3f20ffae227",
 1716
 ],
 "en/opcje.py": [
-"de274e0e94540121a4c5b486e51ecf552eac6787fa565d0557127ce4b0b3ad17",
-4797
+"47cb49dcf5310fe447254e5d6ff3a64ebde9962423f0dcaa45c93d06419095ed",
+4976
 ],
 "en/panele.py": [
-"31e4d9c59b6d79528828dc8270d8897eafe867b4f56b907c15bafee1c3e0044b",
-114997
+"d0bfe7973d56faf8f5e1574bbe3a6028795610eebd26882f62a97ed6736a0aba",
+116177
 ],
 "en/przycisk.py": [
-"1f5bb654403eac5807ba9d215e7df4c9bc043061e5d18a5e701a9816be71eeec",
-4057
+"56ad62953e8efcf751cc62a39fdef6aeb20f3ebc776e7fe167e5405009c71dc5",
+4177
 ],
 "en/radar.py": [
 "5a473713ce703e11f8e32175944f066995fbb77bacea74e9a965c41566100949",
 24253
 ],
 "en/silnik.py": [
-"5619dbab267bd1c376a6089eb874cb05191ff0c7418a87b6cd69c9ddf1deb64c",
-126862
+"93981921739898fd686294df221ffa4b6628440b50500349c15358d5965db976",
+127596
 ],
 "en/spotter.py": [
 "54bd56aa34360b9a57a63eaee89906116cafddd5d1cd49889de74a4f42243562",
@@ -397,8 +421,8 @@
 26834
 ],
 "en/tor.py": [
-"97577df1079bdb1373f03d4ec48151719b2bb636ab13ac582656d945b601626f",
-6879
+"b9e4e5c01193b6b04fc489dcd53891536df25a6e1e8f89cd776f27d20071716b",
+8386
 ],
 "en/trener.py": [
 "ce64959cfbf350a69ac63214c6c2bd7097df40c4d006eb5ccf5edc346d31d38f",
@@ -445,8 +469,8 @@
 6206
 ],
 "inzynier.py": [
-"9172216423070dc029f7fed1bb44e137d3c78d89f87c048e6fefad987dcd61f3",
-132113
+"3784d92b5f3f6889660103b4267f7c3339fa52036cf99151a0868dcea344947f",
+133451
 ],
 "jezyk.py": [
 "915eb87e764dc6679e8f9b2f16240379e734a641365b6632015be35b70b4f260",
@@ -472,9 +496,17 @@
 "fa58def90b3ff06fd0ca871245930f4aeca9b8d5a7a005bb18845e6b3ae6db3e",
 1313590
 ],
+"marki.py": [
+"a70cd3572379bed4a47c8f12d9b884dc4755000882fb89c3126f92b759705aae",
+4758
+],
+"marki.zip": [
+"f34a66271b5284ad1008370f07e5e24198ca5d27222503cf9bccafe17e6f6044",
+92100
+],
 "motyw.py": [
-"af61a2595071ab7fdb350b380b5d406d76ac2cad00d22e173f2436aabc169e2d",
-30396
+"ae158f5d94462b792584234ffb7721a698e986aafab01677ff57663d51bf185e",
+33950
 ],
 "nadwozia.py": [
 "76d94be919a94d71549ba21c112720b44dd263ebf798f5785abd9d02c8780e49",
@@ -484,29 +516,33 @@
 "7e8bc8fe17755c31920d4ada5039ddde321d1f769f0cb5540a9b40c108288414",
 6557
 ],
+"obciazenie.py": [
+"f151ec60182442d08df25a93b573a70e3eaa7472d518d5c926165da399178959",
+2802
+],
 "ocena.py": [
 "836a222d3de24774ed5c78cbe904be49f01153dfb1df6d64c025d3f20ffae227",
 1716
 ],
 "opcje.py": [
-"07be5fbf673e48f2369be45618259412c6ce145f9250baab4ee2b6ba36505b8a",
-4980
+"10d119b807bce1ec997e17e640b92c0a41a1a147be9846302e39173cebf1e6b9",
+5142
 ],
 "panele.py": [
-"aa1ae13d4646f3987681d4ae7caa7ca0ff66b9a86112aa72c8edbedd3e93ca92",
-115480
+"84e5a9a1d0cfa9211369fb8f005c0166d5f25bc53c0d675c815c37cfaed3c74e",
+116643
 ],
 "przycisk.py": [
-"f1e6943d343b1a5631f63540496a1e2aa77542649a4ebce6ceb613cdb8211f20",
-4069
+"4bf2902b1bd8355b962e47fa0d56e4c74261817015002db27fa64ed763cc50d0",
+4189
 ],
 "radar.py": [
 "c06ea5515d35b40fb2e1c2375a1f55ae2d2d963064f48426b2185cfe780bc018",
 24259
 ],
 "silnik.py": [
-"cd0d129e7b766dc086198bb7ef3af425c77f6a596a444218e0ab910a593e4360",
-127409
+"75ff06dbcdec90bf73e32b2b39e4e9328b0d6d98931c3b9d43241603d041ca90",
+128143
 ],
 "spotter.py": [
 "7f8a9991e794b47e004abc165909a5ffa107dc3beaefb4f6788853c3468ca6ff",
@@ -525,8 +561,8 @@
 27009
 ],
 "tor.py": [
-"97577df1079bdb1373f03d4ec48151719b2bb636ab13ac582656d945b601626f",
-6879
+"b9e4e5c01193b6b04fc489dcd53891536df25a6e1e8f89cd776f27d20071716b",
+8386
 ],
 "tory.json": [
 "3b7c5b6e7ba9ca94bcdbdde779845473b93787c6eb128876a54fb652c3b8d3a1",

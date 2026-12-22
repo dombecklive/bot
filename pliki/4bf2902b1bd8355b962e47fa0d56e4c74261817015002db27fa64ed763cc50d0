@@ -1,0 +1,121 @@
+"""Przycisk na kierownicy lub klawisz. Tylko odczyt stanu (winmm), bez przejmowania
+urządzenia, więc force feedback w iRacing zostaje nietknięty. Limit: przyciski 1-32.
+
+Windows potrafi zwlekać z odpowiedzią, gdy urządzenie się odłącza, dlatego pyta go osobny
+wątek. Okno czyta tylko gotowy wynik i nigdy na nic nie czeka."""
+import ctypes
+import sys
+import threading
+import time
+import traceback
+
+
+class JOYINFOEX(ctypes.Structure):
+    _fields_ = [(n, ctypes.c_uint32) for n in
+                ("dwSize", "dwFlags", "dwXpos", "dwYpos", "dwZpos", "dwRpos", "dwUpos", "dwVpos",
+                 "dwButtons", "dwButtonNumber", "dwPOV", "dwReserved1", "dwReserved2")]
+
+
+WIN = sys.platform == "win32"
+# Klawisze myszy i modyfikatory systemowe pomijamy przy przypisywaniu
+KLAWISZE = [k for k in range(0x08, 0xFF) if k not in (0x10, 0x11, 0x12, 0x5B, 0x5C)]
+OVERLAY = ("overlay",)  # Ctrl+Shift+O działa zawsze, także bez przypisanego przycisku
+
+
+def przyciski(nr):
+    """Maska wciśniętych przycisków albo None, gdy urządzenia nie ma."""
+    i = JOYINFOEX()
+    i.dwSize, i.dwFlags = ctypes.sizeof(i), 0x80
+    return i.dwButtons if WIN and ctypes.windll.winmm.joyGetPosEx(nr, ctypes.byref(i)) == 0 else None
+
+
+def klawisz(k):
+    return WIN and bool(ctypes.windll.user32.GetAsyncKeyState(k) & 0x8000)
+
+
+def mysz_trzyma():
+    return klawisz(1) or klawisz(2)
+
+
+class Odczyt:
+    OKRES, PRZERWA = .015, 15.0  # co ile pytamy i po jakim czasie wracamy do odłączonego urządzenia
+    # Pytanie o brakujące urządzenie każe Windows przeszukać całe USB, co potrafi przyciąć grę, dlatego rzadko
+
+    def __init__(self):
+        self.blok, self.obserwowane = threading.Lock(), ()
+        self.teraz, self.zlapane = frozenset(), set()
+        self.pelny = None  # wszystko, co wciśnięte; liczone tylko podczas przypisywania
+        self.chce_pelny, self.brak, self.bledy, self.watek = False, {}, set(), None
+
+    def start(self):
+        if not self.watek:
+            self.watek = threading.Thread(target=self.petla, daemon=True, name="przyciski")
+            self.watek.start()
+
+    def obserwuj(self, lista):
+        self.obserwowane = tuple({tuple(p) for p in lista if p})
+
+    def przypisywanie(self, tak):
+        with self.blok:
+            self.chce_pelny, self.pelny = tak, None
+
+    def wez(self):
+        """Wciśnięte teraz albo choć przez chwilę od poprzedniego pytania."""
+        with self.blok:
+            w, self.zlapane = self.teraz | self.zlapane, set()
+        return w
+
+    def joy(self, nr):
+        if time.monotonic() < self.brak.get(nr, 0):
+            return 0
+        m = przyciski(nr)
+        if m is None:
+            self.brak[nr] = time.monotonic() + self.PRZERWA
+            return 0
+        self.brak.pop(nr, None)
+        return m
+
+    def raz(self):
+        joy = {}
+
+        def maska(nr):
+            if nr not in joy:
+                joy[nr] = self.joy(nr)
+            return joy[nr]
+        w = {p for p in self.obserwowane if (klawisz(p[1]) if p[0] == "kbd" else maska(p[1]) >> p[2] & 1)}
+        if klawisz(0x11) and klawisz(0x10) and klawisz(0x4F):
+            w.add(OVERLAY)
+        pelny = None
+        if self.chce_pelny:
+            pelny = ({("joy", j, b) for j in range(16) for m in [maska(j)] for b in range(32) if m >> b & 1}
+                     | {("kbd", k, 0) for k in KLAWISZE if klawisz(k)})
+        with self.blok:
+            self.teraz = frozenset(w)
+            self.zlapane |= w
+            if self.chce_pelny and pelny is not None:
+                self.pelny = pelny
+
+    def petla(self):
+        while True:
+            try:
+                self.raz()
+            except Exception as e:
+                if repr(e) not in self.bledy:
+                    self.bledy.add(repr(e))
+                    traceback.print_exc()
+            time.sleep(self.OKRES)
+
+
+ODCZYT = Odczyt()
+
+
+def opis(p):
+    if not p:
+        return "nie ustawiony"
+    if p[0] == "joy":
+        return f"przycisk {p[2] + 1}"
+    b = ctypes.create_unicode_buffer(40)
+    if WIN:
+        sc = ctypes.windll.user32.MapVirtualKeyW(p[1], 0)
+        ctypes.windll.user32.GetKeyNameTextW(sc << 16, b, 40)
+    return f"klawisz {b.value or p[1]}"

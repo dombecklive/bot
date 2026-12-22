@@ -1,0 +1,68 @@
+"""Dziennik obciążenia: czy przycięcia gry zbiegają się z czymś, co robi ten program.
+
+Raz na sekundę patrzy na liczbę klatek z gry. Co minutę jazdy i przy każdym spadku dopisuje linię do obciazenie.csv na tym
+komputerze: klatki, procesor i karta według gry, procesor zużyty przez program, najdłuższy krok silnika, najdłuższe malowanie, mówienie."""
+import os
+import time
+from collections import deque
+from statistics import median
+
+import glos
+
+PLIK, MAKS = os.path.join(glos.DANE, "obciazenie.csv"), 400_000
+NAGL = "godzina;powod;fps;fps_zwykle;gra_cpu;gra_gpu;program_cpu;silnik_ms;malowanie_ms;malowan;mowi\n"
+SPADEK = .85  # poniżej tej części zwykłej liczby klatek to już spadek
+
+
+class Dziennik:
+    def __init__(self):
+        self.szczyt, self.malowan, self.mowil = {"silnik": 0.0, "malowanie": 0.0}, 0, False
+        self.fps, self.t, self.min_t, self.spadek_t = deque(maxlen=60), -99.0, None, -99.0
+        self.cpu = (time.monotonic(), time.process_time())
+
+    def notuj(self, co, sek):
+        """Wołane z silnika i z okna po każdej pracy; trzyma tylko najdłuższą."""
+        ms = sek * 1000
+        if ms > self.szczyt[co]:
+            self.szczyt[co] = ms
+        if co == "malowanie":
+            self.malowan += 1
+
+    def krok(self, g, mowi):
+        t = time.monotonic()
+        self.mowil = self.mowil or mowi
+        if t - self.t < 1:
+            return
+        self.t = t
+        f = g("FrameRate", 0) or 0
+        if not g("IsOnTrack") or f <= 0:
+            self.fps.clear()
+            self.min_t = None
+            return
+        zw = median(self.fps) if len(self.fps) >= 15 else None
+        self.fps.append(f)
+        if self.min_t is None:
+            self.min_t = t
+        if zw and f < zw * SPADEK and t - self.spadek_t > 5:
+            self.spadek_t = t
+            self.zapisz("spadek", f, zw, g)
+        elif t - self.min_t >= 60:
+            self.min_t = t
+            self.zapisz("minuta", f, zw or f, g)
+
+    def zapisz(self, powod, f, zw, g):
+        t, c = time.monotonic(), time.process_time()
+        zuz = (c - self.cpu[1]) / max(.1, t - self.cpu[0])
+        self.cpu = (t, c)
+        w = (f"{time.strftime('%Y-%m-%d %H:%M:%S')};{powod};{f:.0f};{zw:.0f};{(g('CpuUsageFG', 0) or 0) * 100:.0f};{(g('GpuUsage', 0) or 0) * 100:.0f};"
+             f"{zuz * 100:.1f};{self.szczyt['silnik']:.0f};{self.szczyt['malowanie']:.0f};{self.malowan};{int(self.mowil)}\n")
+        self.szczyt, self.malowan, self.mowil = {"silnik": 0.0, "malowanie": 0.0}, 0, False
+        try:
+            nowy = not os.path.exists(PLIK) or os.path.getsize(PLIK) > MAKS
+            with open(PLIK, "w" if nowy else "a", encoding="utf-8") as p:
+                p.write((NAGL if nowy else "") + w)
+        except OSError:
+            pass
+
+
+DZIENNIK = Dziennik()

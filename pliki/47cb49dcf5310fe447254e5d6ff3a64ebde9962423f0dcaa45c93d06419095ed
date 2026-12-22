@@ -1,0 +1,79 @@
+"""Co można ustawić w okienkach Kompakt. Osobne klucze (k_…), więc wygląd klasyczny ma swoje ustawienia i się nie zmienia.
+
+Każda pozycja: ("lista", klucz, podpis, domyślnie, {pole: opis}, najmniej, najwięcej),
+("wl", klucz, podpis, domyślnie) albo ("suw", klucz, podpis, domyślnie, od, do).
+Z tego spisu powstają wartości domyślne (panele.DOMYSLNE), sprawdzanie zapisanych ustawień i strona ustawień."""
+import info
+
+MAKS_BELKI = 9  # tyle pól można wybrać na jedną belkę; te, które się nie mieszczą, nie są rysowane
+
+# kolumna -> (nagłówek, opis w ustawieniach, szerokość, strona: 0 lewa, 1 prawa)
+KOL = {
+    "poz": ("", 'Position', 26, 1), "pas": ("", 'Class color bar', 8, 0), "nr": ("", 'Car number', 44, 0),
+    "auto": ("", 'Car brand', 28, 0), "flaga": ("", 'Country flag', 24, 0), "kier": ("team name", 'Driver', 168, 0),
+    "lic": ("SR", 'License and Safety Rating', 52, 0), "ir": ("iR", "iRating", 42, 0), "zm": ("iR ±", 'iRating change (estimate)', 38, 1),
+    "gap": ("gap", 'Gap to the leader', 44, 1), "int": ("int", 'Interval to the car ahead', 42, 1), "luka": ("", 'Time to you on track', 50, 1),
+    "ost": ("last", 'Last lap', 66, 1), "naj": ("fastest", 'Best lap', 66, 1), "avg5": ("avg 5", 'Average of 5 laps', 66, 1),
+    "okr": ("lap", 'Lap number', 32, 1), "stint": ("stint", 'Laps into the stint', 36, 1), "opona": ("", 'Tires and stint lap', 46, 0),
+    "zjazd": ("pit in", 'Laps until the pit stop', 46, 1), "t_aleja": ("lane", 'Time driving through the pit lane, without the stop', 44, 1),
+    "t_boks": ("box", 'Stop time while the car stands in its box', 52, 1), "stan": ("", 'Status icon: PIT, penalty, repair', 26, 0)}
+
+KOL_WYN = {k: v[1] for k, v in KOL.items() if k != "luka"}
+KOL_REL = {k: v[1] for k, v in KOL.items()}
+WLASNE = {"wyniki", "relative", "strategia"}  # okienka rysowane w stylu Kompakt
+
+OPCJE = {
+    "wyniki": [
+        ("wl", "k_flagi", 'Flag tab above the table', True),
+        ("wl", "k_klasa", 'Class bar: name, car count and strength of field', True),
+        ("wl", "k_nagl", 'Column names', True),
+        ("wl", "k_pelne", 'Full name', True),
+        ("wl", "k_zm", 'Predicted iRating change', True),
+        ("lista", "k_kol", 'Columns, use the arrows to reorder',
+         ["poz", "nr", "auto", "flaga", "kier", "ir", "gap", "int", "ost", "t_aleja", "t_boks", "opona", "stan", "avg5", "naj"], KOL_WYN, 1, 99)],
+    "relative": [
+        ("suw", "k_ile", 'Cars shown, including you', 9, 2, 17),
+        ("wl", "k_nagl", 'Column names', False),
+        ("wl", "k_pelne", 'Full name', True),
+        ("wl", "k_zm", 'Predicted iRating change', False),
+        ("lista", "k_kol", 'Columns, use the arrows to reorder',
+         ["poz", "pas", "nr", "auto", "flaga", "kier", "ir", "luka", "opona", "stan"], KOL_REL, 1, 99)],
+    "strategia": [
+        ("lista", "k_pola", 'Fields above the table', ["fuel", "race"],
+         {"fuel": 'Fuel level', "race": 'Race length in laps', "czas": 'Time remaining', "dolej": 'Fuel to add to finish',
+          "zjazd": 'Which lap to pit on', "postoje": 'Stops remaining', "meta": 'Fuel left or short at the finish',
+          "zapas": 'Margin included in the fuel to add'}, 0, 4),
+        ("lista", "k_wiersze", 'Table rows', ["sr", "ost"], {"sr": 'Average usage', "ost": 'Last lap', "maks": 'Highest usage'}, 0, 3),
+        ("lista", "k_kolumny", 'Table columns', ["avg", "laps", "empty", "stint", "refuel", "pitw"],
+         {"avg": 'Fuel use per lap', "laps": 'Laps of fuel left', "empty": 'Time until the tank is empty',
+          "stint": 'Laps on a full tank', "refuel": 'Fuel to add to finish', "pitw": 'Pit window: will a full tank last to the finish'}, 1, 6),
+        ("wl", "k_pasek", 'EMPTY bar', True),
+        ("wl", "k_cel", 'TARGET: fuel use needed to go further', True),
+        ("wl", "k_suwak", 'Slider below TARGET', True)],
+}
+GORA = {"wyniki": ["sesja", "okr_z", "czas_z", "gra", "deszcz", "stan_toru"], "relative": ["irl", "tor_t", "sof", "inc"], "strategia": ["st_t", "okr_z"]}
+
+
+def domyslne(n):
+    """Domyślne ustawienia Kompakt okienka n, razem z belkami."""
+    if n not in WLASNE:
+        return {}
+    w = {o[1]: list(o[3]) if o[0] == "lista" else o[3] for o in OPCJE[n]}
+    if "k_kol" in w:
+        w["k_kol_v"] = 2  # 2: doszła kolumna z marką auta
+    w.update(k_gora=list(GORA.get(n, [])), k_stopka=[])
+    return w
+
+
+def popraw(n, u):
+    """Usuwa z zapisanych list nieznane i powtórzone pola; za krótka lista wraca do domyślnej."""
+    if n not in WLASNE:
+        return
+    for o in OPCJE[n]:
+        if o[0] == "lista":
+            x = list(dict.fromkeys(k for k in u[o[1]] if isinstance(k, str) and k in o[4]))[:o[6]]
+            u[o[1]] = x if len(x) >= o[5] else list(o[3])
+        elif o[0] == "suw":
+            u[o[1]] = max(o[4], min(o[5], int(u[o[1]])))
+    for k in ("k_gora", "k_stopka"):
+        u[k] = list(dict.fromkeys(x for x in u[k] if isinstance(x, str) and x in info.POLA))[:MAKS_BELKI]
