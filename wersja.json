@@ -1,17 +1,17 @@
 {
-"wersja": "1.18.0",
+"wersja": "1.19.0",
 "baza": 1,
 "opis": [
-"Każde okienko ma osobne ustawienia na jazdę oraz na menu i powtórkę: miejsce, rozmiar, włącznik, tło, kolumny i belki. Wybierasz je u góry ustawień okienka, a przycisk kopiuje je do drugiego układu.",
-"Wygląd klasyczny i Kompakt pamiętają osobne miejsca i rozmiary okienek.",
-"„Ustaw okienka teraz” użyte w garażu zapisuje układ menu, a nie jazdy.",
-"Okienko wysunięte lekko za krawędź ekranu wraca dokładnie tam, gdzie stało."
+"Czcionka okienek do wyboru: Inter, Montserrat, Roboto, Rubik, Barlow, Exo 2 albo dowolna z Windows, w 5 grubościach.",
+"Kompakt: własny pasek licencji i iRatingu. Wybierasz, co w nim jest i w jakiej kolejności, oraz jego szerokość i wysokość.",
+"Gdy nie ma jeszcze szacowanej zmiany, iRating stoi zawsze po lewej stronie paska.",
+"Znak Ferrari w kolorze Rosso Corsa."
 ],
 "opis_en": [
-"Each widget has separate settings for driving and for menu and replay: position, size, on/off switch, background, columns and bars. Choose them at the top of the widget settings; a button copies them to the other layout.",
-"The Classic and Compact looks remember separate widget positions and sizes.",
-"\"Arrange widgets now\" used in the garage saves the menu layout, not the driving one.",
-"A widget placed slightly past the screen edge returns exactly where it was."
+"Widget font of your choice: Inter, Montserrat, Roboto, Rubik, Barlow, Exo 2 or any Windows font, in 5 weights.",
+"Compact: customizable license and iRating bar. Choose what it shows, in which order, and its width and height.",
+"Until there is an estimated change, iRating always stays on the left side of the bar.",
+"Ferrari logo in Rosso Corsa."
 ],
 "pliki": {
 "__pycache__/ai.cpython-312.pyc": [
@@ -19,7 +19,7 @@
 23872
 ],
 "__pycache__/aktualizacja.cpython-312.pyc": [
-"35b545bb31426984b4cffae795254ef4cbe9fae4283b8418deeb9fb15bcf1109",
+"2697fc813e3fc4a6a735be682f1bb55da7f3f1fba07fbf92c4af7b291bd683b4",
 17511
 ],
 "__pycache__/boks.cpython-312.pyc": [
@@ -47,12 +47,12 @@
 43562
 ],
 "__pycache__/info.cpython-312.pyc": [
-"28718467d64bddfec49d04f17315d88fcbb493d4cf9b8da540597326d25178c4",
-7002
+"75b2a557a40f3da07d456bb142dde13ff655a00b6ef7fc290a5178f8aec77ae3",
+7115
 ],
 "__pycache__/inzynier.cpython-312.pyc": [
-"e293cf179bd4816121b8791092c0e63d3a6ff42553a27e119c49a594e7caf85e",
-258392
+"5f7b68a4643fc7ac13cd6a0c880dfc51a1b7c21ad440ced89d3ccb422da42249",
+263391
 ],
 "__pycache__/jezyk.cpython-312.pyc": [
 "0d0375f26d0698cd8cbc6c315ace28b68d090005bf27266a08d84b4fd55181c4",
@@ -79,8 +79,8 @@
 8493
 ],
 "__pycache__/motyw.cpython-312.pyc": [
-"47ac860691a082b512b51eb7836b77cc4a6ecb9686f1b5a35d53893c939126b7",
-63278
+"31759dd67ab4044627ca379defd2844b28593b560799f6c9322d81c28cc2dc68",
+66691
 ],
 "__pycache__/nadwozia.cpython-312.pyc": [
 "e49c498a2017491a3113a705b02a8dab71f12c2f3ad9f98c7d379f52aee88b32",
@@ -99,12 +99,12 @@
 2818
 ],
 "__pycache__/opcje.cpython-312.pyc": [
-"e0128204da86f1a0cfff7fe347093397c65f737b711b05a5981d2807101a4878",
-6634
+"f3ba666b4ad02f44a6df0a788f8b65e047c2fbe25c1c1e017f3eee320fd772f6",
+7024
 ],
 "__pycache__/panele.cpython-312.pyc": [
-"ef46875beb5c821f67a99c67a4cdef3c13648db14b304123f19d8b6257f19feb",
-215597
+"8a63ae36a758b4c50bf3476a743392e50c48ccf37f3a32c5e8645ff4c86ce114",
+219963
 ],
 "__pycache__/przycisk.cpython-312.pyc": [
 "11040cce55a664833471940323afcdb3260b42035bf590493a90cb108e8a349c",
@@ -147,16 +147,136 @@
 14690
 ],
 "aktualizacja.py": [
-"99405a03b0084022213e0b6a7926d97c81db61f99a93f316d0d324ff149a112f",
+"6c105963d823b616e69283fd870b646771b6f9bbf82752645c57c9a4ecb2aa54",
 7973
 ],
 "boks.py": [
 "37d9d4af8dca7e82283da50ee0e43cfb9507e2afc4314cb625416cebf91acdb8",
 20827
 ],
+"czcionki/IRXBarlow-w400.ttf": [
+"0c883baaca742adb0dca1a6b962e44135c732ed9d20c2a27df7686ecdc864d77",
+39040
+],
+"czcionki/IRXBarlow-w500.ttf": [
+"bd4675ec5e192a9cf3fa8d5003b4c76d35e412d4e4bddb5960c40618478ece06",
+38988
+],
+"czcionki/IRXBarlow-w600.ttf": [
+"25c33eeefce25939fc9aa06a36212c5087f733c8f45198b2ad26602760025c68",
+40952
+],
+"czcionki/IRXBarlow-w700.ttf": [
+"3c75702592f412338fe259d28ebd5963d5461f98b7f4d7e507b40c9a3e2104fa",
+40792
+],
+"czcionki/IRXBarlow-w800.ttf": [
+"7024b0691fff0ccef6f1831ca3cca81e784ff859444c9ee7fa054c0fa7fb2064",
+40736
+],
+"czcionki/IRXExo-w400.ttf": [
+"7497d00abca8594f8047f5becffaa4381e6f033b62e3e2fcf90bf7c4499503a1",
+51308
+],
+"czcionki/IRXExo-w500.ttf": [
+"a4618064f7cb8cb5954ba60d28ef8627f840d567bd75b81b0d34d5486fa10a43",
+51348
+],
+"czcionki/IRXExo-w600.ttf": [
+"14a62764d43173fe0a57af33cbfe9a1547cd057037133505183e3d4413f10697",
+51352
+],
+"czcionki/IRXExo-w700.ttf": [
+"6b628f7a0ac5c00d4a01ca063cd06e0b472fb9105b7c25b460eeed98372f9d85",
+51400
+],
+"czcionki/IRXExo-w800.ttf": [
+"0b5316b3739beaf06518b0995c4e41cfb793858f6f58827f45e2a0258db5bc4c",
+51356
+],
 "czcionki/IRXInter-500.ttf": [
 "92183e1a6608d17b636cd74b39f51a3127a094aadfbf0a6318ad95e9934fdf83",
 70844
+],
+"czcionki/IRXInter-w800.ttf": [
+"215cb3ae3ef103e9f2a9ba292dda42de05d540ae0040b2241c0d4a32bd5bc20d",
+66228
+],
+"czcionki/IRXMontserrat-w400.ttf": [
+"e5f764c9789e7e09cc01b6fdb126a412cee97ea04d099ad680ac56008bbe7793",
+61724
+],
+"czcionki/IRXMontserrat-w500.ttf": [
+"f946c1b0be1de6f02bbf94da511066433b9bc2b92cfb456f24def5c2b42beba5",
+61720
+],
+"czcionki/IRXMontserrat-w600.ttf": [
+"c0774b8223ee58afed1874aeb83f52261fdf70019511daa5646f9d07b533fca6",
+61720
+],
+"czcionki/IRXMontserrat-w700.ttf": [
+"d375383b817396245e745fd7975ec30a3e8133490a60de73cb4f792ef4f9ebbc",
+61684
+],
+"czcionki/IRXMontserrat-w800.ttf": [
+"d43808ec9d1016acadb439375431260b6da034747f2609ee630bafa99b8ddea5",
+61684
+],
+"czcionki/IRXRoboto-w400.ttf": [
+"9b620e767ba65937a1212a757fc227512c1c49c1563f17e7adea910fc5a066bf",
+33436
+],
+"czcionki/IRXRoboto-w500.ttf": [
+"63368228263cae6d71e07a487191d473eb38aee01b17a80b2c7d188d7c342835",
+33452
+],
+"czcionki/IRXRoboto-w600.ttf": [
+"ba972ab2fa54b19e79e63a2e5392609bf9af0d1cd1a81fb78a381e5644fc9066",
+33572
+],
+"czcionki/IRXRoboto-w700.ttf": [
+"e31a4e555469a877a190a5249bf4ddd5f0a9d0532d18328bdd44bfdae53a6996",
+33612
+],
+"czcionki/IRXRoboto-w800.ttf": [
+"e768073b17f69fac4bdcfd426b38ee80b840b292aa015514086045501e41e326",
+33612
+],
+"czcionki/IRXRubik-w400.ttf": [
+"72e2ce4f20168c12d0108df3d893748df2379d6d545b969ac3133bfe17a513a2",
+55660
+],
+"czcionki/IRXRubik-w500.ttf": [
+"dc5f9ae49931aa3edece8cd531a1d0e37b6e72b9c72116a54fe94a6139791e9f",
+55652
+],
+"czcionki/IRXRubik-w600.ttf": [
+"fe95c851a872370a0d830069e8c1a2121f24268a780e56efdcf16d9d82ce949f",
+55624
+],
+"czcionki/IRXRubik-w700.ttf": [
+"977d455717119833d6249b14cbdd8ae6c2823174d969287db2344473eaab125c",
+55628
+],
+"czcionki/IRXRubik-w800.ttf": [
+"321b70e372ef243e8ddaf528a253a7edfb0012f68685b5aa06b60fcba26c0afb",
+55476
+],
+"czcionki/OFL-barlow.txt": [
+"186d750eb496a4c17a76385f82be6aea2ac1cf2de074a811d63786cf374ea73f",
+4377
+],
+"czcionki/OFL-montserrat.txt": [
+"8b7141c03fa4f8d44e6345d5d4931709290f0f67875e452e95ac1fd3a027802e",
+4400
+],
+"czcionki/OFL-roboto.txt": [
+"061402327a96aadb0bfb694a960ed289ecd38d383e396243831ab81feb109c41",
+4394
+],
+"czcionki/OFL-rubik.txt": [
+"472cbe7c25441df63e9c7864b43eb3c0f4b3df950c66a76224e6cfe1eae843fb",
+4384
 ],
 "czytaj.py": [
 "a95a9aa228c13f59624952969effe6b9779d58bbd2e27ca8b210d49086183d52",
@@ -175,7 +295,7 @@
 23654
 ],
 "en/__pycache__/aktualizacja.cpython-312.pyc": [
-"99f458170fde240c7bf03749b29f87883c4d73261b02cd71638856ca65fea915",
+"e9a8a0938d110469ef5c8769a0b13f772cb20b5c1d1daa55f2ee20e98c0d2ffa",
 17653
 ],
 "en/__pycache__/boks.cpython-312.pyc": [
@@ -203,12 +323,12 @@
 43370
 ],
 "en/__pycache__/info.cpython-312.pyc": [
-"42e8b4058055dcf2e1504924496f08a76a19c4b8eef27adfe85c6c7259c6583f",
-6487
+"3fa539b7ed2c33ee160632deac1c0a0f4c06e7b6bf4654795969c2a7c78aeb5c",
+6600
 ],
 "en/__pycache__/inzynier.cpython-312.pyc": [
-"f6541423fd35eecfb05c0aba1eb3d68fc182665c7ae2e79a4cd943247b1b1a81",
-255947
+"2d70becd920f6df9f3e93f39cf766c557b1db9bfdca28909b0bd64cbd79b950b",
+260900
 ],
 "en/__pycache__/jezyk.cpython-312.pyc": [
 "240147da4fb7e4f2dc650036b2b105055bb3e7610469b70f46d245cb7e91b395",
@@ -235,8 +355,8 @@
 8496
 ],
 "en/__pycache__/motyw.cpython-312.pyc": [
-"8cd6fa6e41a17fba0bee7980c5e890e6b153d3272897387f2270bbd87070d2ac",
-63077
+"9aecb54f87384281c3ff71ce7b1aa8d72692c19792eeaed99f70fe077df50650",
+66490
 ],
 "en/__pycache__/nadwozia.cpython-312.pyc": [
 "1df802728a0cdb183cc13c6e0020401b233e6c2cf44108f29fd699cd848cf6f1",
@@ -255,12 +375,12 @@
 2821
 ],
 "en/__pycache__/opcje.cpython-312.pyc": [
-"3ab97197856397c19fecd4db22ca4bb60ef210176cc36477837aa406ec6838c1",
-6406
+"fc0817d36ddb33425b2cf1a23d89620be295786ff4b150dbeb78513e718224e0",
+6754
 ],
 "en/__pycache__/panele.cpython-312.pyc": [
-"a276ea473cbee98aed777169c42c551a8e50083369ed42794167ca302f1b5351",
-214746
+"4dd85ed37b55090ae9aca895660579d0068fafbea9686a11b6a44fbc533c2363",
+219103
 ],
 "en/__pycache__/przycisk.cpython-312.pyc": [
 "5a18d3e98572d86de349c8e719c6e6b4783444b92dd3e38babab4e66fbc70e48",
@@ -303,7 +423,7 @@
 14601
 ],
 "en/aktualizacja.py": [
-"2521c0ddbbc64cc30f812a2c50af82e8c7e187407fe502361e88fd3511e1171c",
+"3c51e29f363f1761fd3aec3592a1798160e7196a5e044013cf3752ac7c41bccf",
 8021
 ],
 "en/boks.py": [
@@ -331,12 +451,12 @@
 24231
 ],
 "en/info.py": [
-"8a9370b6da7d204876e7377790d9c255a0f41152800818575865ab768cca2fab",
-5908
+"1d12434a0872a220b466619eaafe349e9fdbde990ea10c23545ff34f4f040580",
+5937
 ],
 "en/inzynier.py": [
-"c280435830ad59c22ba19489ca4475a437eacedf8720001bf74035c4e76c0440",
-135825
+"ce00e8fd9406501e8ae441d5c89fedf90f61555583045e4747b3b8beb700257f",
+138516
 ],
 "en/jezyk.py": [
 "1e5f62170597a77670883f67fad193218e986ad5caf9344314b85241402d540a",
@@ -363,8 +483,8 @@
 5269
 ],
 "en/motyw.py": [
-"16884f81984239d5523cc1a00b98c59ecde3ad721b55857b17a0c8ea4082e91b",
-33915
+"dcacdfac3636e483fbd8dd2d1972ab6bf8c98b4243b5a1568a45c6872d53a35a",
+35718
 ],
 "en/nadwozia.py": [
 "76d94be919a94d71549ba21c112720b44dd263ebf798f5785abd9d02c8780e49",
@@ -383,12 +503,12 @@
 1716
 ],
 "en/opcje.py": [
-"47cb49dcf5310fe447254e5d6ff3a64ebde9962423f0dcaa45c93d06419095ed",
-4976
+"8d227291e0c187dcde3f41add658177298d285e33a5393d0722f36025c621123",
+5517
 ],
 "en/panele.py": [
-"13f53f72f8e3b6e992dbb137bb2992fa73e887eec05cc3262fd8aaa34accdd03",
-117288
+"34bbc0502149b8ff39d2b5b9f6b69e0af7955f633eaa356ddbd193831523f547",
+120150
 ],
 "en/przycisk.py": [
 "56ad62953e8efcf751cc62a39fdef6aeb20f3ebc776e7fe167e5405009c71dc5",
@@ -463,12 +583,12 @@
 5593634
 ],
 "info.py": [
-"28b387e12d7deeb7ad565eb7d6ba212a6ab59f9a1f3f6382d10aa778934cd685",
-6210
+"b2f368daebfd5274bc4f0b8b3cd0bbd0af568a91cd3ac0c49e499594d700d4aa",
+6239
 ],
 "inzynier.py": [
-"2420ec774d899121b5340682a9605f39bff7a703abc5150128c9d7a3fb5dabd1",
-136899
+"231da5decb38799cc6d4f3c74dae172208ab479cd19b270984928bfe81744bd8",
+139640
 ],
 "jezyk.py": [
 "915eb87e764dc6679e8f9b2f16240379e734a641365b6632015be35b70b4f260",
@@ -487,7 +607,7 @@
 27765
 ],
 "loga.zip": [
-"99c5e868c9acf8d763494824ddec2382bf2164120e18e6988fcc1e1288b15985",
+"0a451da5376f7e2554d2ffdc6187e86e96601c1de07ec91a017b7a2ec5564616",
 300634
 ],
 "mapa.py": [
@@ -503,8 +623,8 @@
 5269
 ],
 "motyw.py": [
-"ae158f5d94462b792584234ffb7721a698e986aafab01677ff57663d51bf185e",
-33950
+"46e45764ec6d7b2266cd7114f99406f75b9842eb565b3e16875b64d521c5946f",
+35753
 ],
 "nadwozia.py": [
 "76d94be919a94d71549ba21c112720b44dd263ebf798f5785abd9d02c8780e49",
@@ -523,12 +643,12 @@
 1716
 ],
 "opcje.py": [
-"10d119b807bce1ec997e17e640b92c0a41a1a147be9846302e39173cebf1e6b9",
-5142
+"f054f93992b995b7285a635380f8b0b6ca546c4be8ad7d205bec9208869b056d",
+5721
 ],
 "panele.py": [
-"b8445855dc6d06f511484c5a1c63dfdd43dcb56c480f65177606fdb81eac4cd4",
-117754
+"51500bf3938756fdb9a58998d1790bb28cf16dff676dbe20599f4bcec784fbf6",
+120622
 ],
 "przycisk.py": [
 "4bf2902b1bd8355b962e47fa0d56e4c74261817015002db27fa64ed763cc50d0",
